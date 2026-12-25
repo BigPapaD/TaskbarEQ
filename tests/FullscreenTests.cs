@@ -1,0 +1,181 @@
+using System.Text;
+using TaskbarEQ.Fullscreen;
+using Xunit;
+
+namespace TaskbarEQ.Tests;
+
+public sealed class FullscreenTests : IDisposable
+{
+    private const string One = @"\\.\DISPLAY1", Two = @"\\.\DISPLAY2", Three = @"\\.\DISPLAY3";
+    private readonly string _folder = Directory.CreateTempSubdirectory("TaskbarEQ-presets").FullName;
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    private static FullscreenOptions Options(string? display = null) =>
+        FullscreenOptions.From(new AppSettings { FullscreenDisplay = display });
+
+    [Fact]
+    public void Fills_every_display_starting_with_the_one_in_use() =>
+        Assert.Equal([Two, One, Three], Options().Displays([One, Two, Three], Two));
+
+    [Fact]
+    public void Fills_only_the_chosen_display() => Assert.Equal([Three], Options(display: Three).Displays([One, Two, Three], Two));
+
+    [Fact]
+    public void Uses_the_display_in_use_while_the_chosen_one_is_not_connected() =>
+        Assert.Equal([Two], Options(display: Three).Displays([One, Two], Two));
+
+    [Fact]
+    public void Full_strength_is_normal_speed()
+    {
+        Assert.Equal(1, FullscreenOptions.From(new AppSettings { FullscreenStrength = 100 }).Speed, 3);
+        Assert.InRange(FullscreenOptions.From(new AppSettings { FullscreenStrength = 0 }).Speed, 0.1f, 0.5f);
+    }
+
+    private static List<Preset> Presets(int count, string name = "p") => Enumerable.Range(0, count).Select(i => new Preset($"{name}{i}", () => [])).ToList();
+
+    private static PresetPlaylist Playlist(int count, bool changes = true, string? first = null)
+    {
+        var playlist = new PresetPlaylist(changes, new Random(1));
+        playlist.Add(Presets(count), first);
+        return playlist;
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(8)]
+    public void Every_preset_comes_once_before_any_comes_again(int count)
+    {
+        var playlist = Playlist(count);
+        string? before = null;
+        for (int round = 0; round < 50; round++)
+        {
+            var seen = new HashSet<string>();
+            for (int i = 0; i < count; i++)
+            {
+                Assert.NotEqual(before, playlist.Current!.Id);
+                before = playlist.Current.Id;
+                Assert.True(seen.Add(before));
+                playlist.Step(1);
+            }
+        }
+    }
+
+    [Fact]
+    public void Back_returns_to_the_preset_before()
+    {
+        var playlist = Playlist(8);
+        var seen = new List<string>();
+        for (int i = 0; i < 6; i++)
+        {
+            seen.Add(playlist.Current!.Id);
+            playlist.Step(1);
+        }
+        for (int i = 5; i >= 0; i--)
+        {
+            playlist.Step(-1);
+            Assert.Equal(seen[i], playlist.Current!.Id);
+        }
+        playlist.Step(-1); // before the first one
+        Assert.NotEqual(seen[0], playlist.Current!.Id);
+    }
+
+    [Fact]
+    public void Presets_that_are_found_later_leave_the_current_one_on()
+    {
+        var playlist = Playlist(8);
+        playlist.Step(1);
+        string now = playlist.Current!.Id;
+        playlist.Add(Presets(100, "found"), "found3");
+        Assert.Equal(now, playlist.Current!.Id);
+        var next = new List<string>();
+        for (int i = 0; i < 20; i++)
+        {
+            playlist.Step(1);
+            next.Add(playlist.Current!.Id);
+        }
+        Assert.Contains(next, id => id.StartsWith("found"));
+    }
+
+    [Fact]
+    public void Begins_with_the_last_preset_if_it_is_still_there()
+    {
+        Assert.Equal("p5", Playlist(8, first: "p5").Current!.Id);
+        Assert.NotNull(Playlist(8, first: "deleted").Current);
+    }
+
+    [Fact]
+    public void Broken_presets_are_left_out()
+    {
+        var playlist = Playlist(3);
+        playlist.Step(1);
+        playlist.Step(1);
+        for (int left = 2; left >= 0; left--)
+        {
+            string broken = playlist.Current!.Id;
+            playlist.Drop();
+            Assert.Equal(left, playlist.Count);
+            Assert.NotEqual(broken, playlist.Current?.Id);
+        }
+        playlist.Step(1); // nothing left, and nothing goes wrong
+        Assert.Null(playlist.Current);
+    }
+
+    [Fact]
+    public void Changes_the_preset_every_20_to_35_seconds_unless_switched_off()
+    {
+        int Changes(bool changes)
+        {
+            var playlist = Playlist(8, changes);
+            int count = 0;
+            for (int i = 0; i < 600 * 60; i++)
+            {
+                if (!playlist.IsOver(1 / 60f)) continue;
+                playlist.Step(1);
+                count++;
+            }
+            return count;
+        }
+        Assert.InRange(Changes(true), 600 / 35, 600 / 20);
+        Assert.Equal(0, Changes(false));
+    }
+
+    [Fact]
+    public void Some_presets_are_built_in()
+    {
+        Assert.True(PresetLibrary.BuiltIn.Count >= 8);
+        Assert.All(PresetLibrary.BuiltIn, p => Assert.StartsWith("MILKDROP_PRESET_VERSION=", Encoding.ASCII.GetString(p.Read())));
+    }
+
+    [Fact]
+    public void Finds_presets_in_the_folder_and_inside_it()
+    {
+        Directory.CreateDirectory(Path.Combine(_folder, "pack"));
+        File.WriteAllText(Path.Combine(_folder, "one.milk"), "text");
+        File.WriteAllText(Path.Combine(_folder, "pack", "two.MILK"), "text either");
+        File.WriteAllText(Path.Combine(_folder, "empty.milk"), "");
+        File.WriteAllText(Path.Combine(_folder, "picture.jpg"), "x");
+        var all = PresetLibrary.Find(_folder);
+        Assert.Equal(["one.milk", Path.Combine("pack", "two.MILK")], all.Select(p => p.Id).Order());
+        Assert.Equal("text", Encoding.UTF8.GetString(all.Single(p => p.Id == "one.milk").Read()));
+        Assert.Empty(PresetLibrary.Find(Path.Combine(_folder, "missing")));
+    }
+
+    [Fact]
+    public void New_sound_is_read_once()
+    {
+        using var spectrum = new SpectrumAnalyzer();
+        var buffer = new float[2000];
+        Assert.Equal(0, spectrum.ReadNew(buffer));
+        float[] left = Enumerable.Range(0, 1500).Select(i => i / 1500f).ToArray();
+        spectrum.Feed(left.AsSpan(0, 300), left.AsSpan(0, 300));
+        Assert.Equal(300, spectrum.ReadNew(buffer));
+        Assert.Equal(left[299], buffer[598]);
+        Assert.Equal(0, spectrum.ReadNew(buffer));
+        spectrum.Feed(left, new float[1500]);
+        Assert.Equal(1000, spectrum.ReadNew(buffer)); // the newest ones
+        Assert.Equal((left[500], 0f), (buffer[0], buffer[1]));
+        Assert.Equal((left[1499], 0f), (buffer[1998], buffer[1999]));
+    }
+}

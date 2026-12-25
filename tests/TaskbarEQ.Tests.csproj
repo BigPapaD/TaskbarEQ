@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Compiles the parts of the app that don't need Windows straight from ../src, so the tests run anywhere:
+      dotnet test tests
+    FakeNAudio.cs stands in for the sound library, and FakeLog.cs keeps the tests out of your own log.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\src\AppSettings.cs" LinkBase="src" />
+    <Compile Include="..\src\Autostart.cs" LinkBase="src" />
+    <Compile Include="..\src\SessionChoice.cs" LinkBase="src" />
+    <Compile Include="..\src\SpectrumAnalyzer.cs" LinkBase="src" />
+    <Compile Include="..\src\Native\AppNames.cs" LinkBase="src" />
+    <Compile Include="..\src\Native\AudioDevices.cs" LinkBase="src" />
+    <Compile Include="..\src\Fullscreen\FullscreenOptions.cs" LinkBase="src" />
+    <Compile Include="..\src\Fullscreen\PresetLibrary.cs" LinkBase="src" />
+    <Compile Include="..\src\Fullscreen\PresetPlaylist.cs" LinkBase="src" />
+    <EmbeddedResource Include="..\src\Fullscreen\Presets\*.milk" LogicalName="Preset:%(Filename)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
+  </ItemGroup>
+
+</Project>
