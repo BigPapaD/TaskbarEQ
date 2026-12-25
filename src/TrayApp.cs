@@ -54,10 +54,12 @@ internal sealed class TrayApp : ApplicationContext
         _widget.WheelScrolled += OnWheel;
         _widget.HoldNoticed += FullscreenShow.Prepare;
         _widget.HoldCompleted += OpenFullscreen;
-        _fullscreen.Closed += preset => _invoker.BeginInvoke(() =>
+        _fullscreen.Closed += (preset, changes) => _invoker.BeginInvoke(() =>
         {
             _settings.FullscreenPreset = preset;
+            _settings.FullscreenChanges = changes;
             _settings.Save();
+            if (SettingsOpen) _settingsForm!.RefreshValues();
         });
         _widget.SeekRequested += fraction =>
             RunAsync(() => _media.SeekAsync(TimeSpan.FromTicks((long)(_media.Duration.Ticks * (double)fraction))));

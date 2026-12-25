@@ -4,7 +4,13 @@ namespace TaskbarEQ.Fullscreen;
 
 /// <summary>A MilkDrop preset.</summary>
 /// <param name="Id">Its name for the ones that come with the app, its place in the presets folder for the others.</param>
-internal sealed record Preset(string Id, Func<byte[]> Read);
+internal sealed record Preset(string Id, Func<byte[]> Read, bool IsBuiltIn = false)
+{
+    public string Name { get; } = IsBuiltIn ? Id : Path.GetFileNameWithoutExtension(Id);
+
+    /// <summary>Where it comes from, to tell presets with the same name apart.</summary>
+    public string Folder { get; } = IsBuiltIn ? "Built in" : Path.GetFileName(Path.GetDirectoryName(Id)) ?? "";
+}
 
 /// <summary>The presets to play: the ones that come with the app, and the user's own in <see cref="DefaultFolder"/>.</summary>
 internal static class PresetLibrary
@@ -19,7 +25,7 @@ internal static class PresetLibrary
     public static IReadOnlyList<Preset> BuiltIn { get; } = typeof(PresetLibrary).Assembly.GetManifestResourceNames()
         .Where(n => n.StartsWith(BuiltInPrefix, StringComparison.Ordinal))
         .Order(StringComparer.Ordinal)
-        .Select(n => new Preset(n[BuiltInPrefix.Length..], () => ReadResource(n)))
+        .Select(n => new Preset(n[BuiltInPrefix.Length..], () => ReadResource(n), IsBuiltIn: true))
         .ToList();
 
     /// <summary>The presets in a folder and the folders inside it.</summary>

@@ -29,7 +29,7 @@ internal sealed class PlayerView(AppSettings settings) : IDisposable
     public WidgetPart Pressed;
     public float? SeekFraction; // set while dragging on the timeline
     public string? Notice; // shown for a moment in place of the artist
-    public float? HoldProgress; // set while the warning of a long press covers the player
+    public HoldWarning? HoldWarning; // set while the warning of a long press covers the player
 
     private RectangleF _infoRect;
     private RectangleF _vizRect;
@@ -139,21 +139,20 @@ internal sealed class PlayerView(AppSettings settings) : IDisposable
     public void Draw(Graphics g, IPlayback media, SpectrumAnalyzer spectrum, bool light, string? status)
     {
         EnsureFonts();
-        Color fg = light ? Color.FromArgb(235, 0, 0, 0) : Color.White;
-        Color fgDim = Color.FromArgb(light ? 150 : 170, fg);
-        Color fgFaint = Color.FromArgb(light ? 60 : 70, fg);
-
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         g.TextRenderingHint = TextRenderingHint.AntiAlias;
 
-        if (HoldProgress is float held)
-        {
-            HoldGesture.Draw(g, new RectangleF(0, 0, ContentWidth, Height), Scale, held);
-            return;
-        }
+        if (HoldWarning is not { Shown: >= 1 }) DrawPlayer(g, media, spectrum, light, status);
+        if (HoldWarning is HoldWarning warning) HoldGesture.Draw(g, new RectangleF(0, 0, ContentWidth, Height), Scale, warning);
+    }
 
+    private void DrawPlayer(Graphics g, IPlayback media, SpectrumAnalyzer spectrum, bool light, string? status)
+    {
+        Color fg = light ? Color.FromArgb(235, 0, 0, 0) : Color.White;
+        Color fgDim = Color.FromArgb(light ? 150 : 170, fg);
+        Color fgFaint = Color.FromArgb(light ? 60 : 70, fg);
         DrawHover(g, light);
         if (ShowInfo) DrawInfo(g, media, settings.PulseActive ? spectrum.GlowLevel : 1, light, status, fg, fgDim, fgFaint);
         if (VizWidth > 0)

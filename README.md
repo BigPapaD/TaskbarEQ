@@ -100,14 +100,20 @@ built in, and you can add thousands more.
 > [!WARNING]
 > Many presets flash or flicker fast, which may trigger seizures in people with photosensitive epilepsy. Presets are not checked for this.
 
-**Open it** from the right-click menu, or hold the mouse button down on the visualizer for 5 seconds. After 3 seconds the
-player turns into a "keep holding" screen with a bar; let go before the bar is full to cancel.
+**Open it** from the right-click menu, or hold the mouse button down on the visualizer for 5 seconds. After about 2 seconds the
+player starts to turn into a "keep holding" screen with a bar; let go before the bar is full to cancel.
 
 | Key | Action |
 |-----|--------|
 | → or Space | Next preset |
 | ← | Previous preset |
+| Right-click, or M | Choose a preset |
 | Esc, or a click | Leave |
+
+**Choose a preset** from the menu that a right-click opens; the visualizer goes on behind it. It lists the built-in presets and
+[your own](#adding-presets). Type to search in their names and folders, then click one, or press Enter. It stays on until you press an arrow key, and
+the menu stays open so that you can try others. The switch at the bottom turns changing automatically on or off. Esc, another right-click, or a click next to
+the menu closes it.
 
 Settings → Fullscreen visualizer has:
 
@@ -189,9 +195,10 @@ visualizer's picture.
 * `src/SessionChoice.cs` – which media app the player shows, also when one app plays twice.
 * `src/VisualizerPainter.cs` – draws the visualizer modes.
 * `src/TitleScroller.cs` – moves titles that don't fit. `src/CoverGlow.cs` – the glow around the album art.
-* `src/Fullscreen/` – the fullscreen visualizer. `HoldGesture.cs` is the long press and its bar, `FullscreenShow.cs` the windows
-  and the main loop, `PresetLibrary.cs` finds the presets and `PresetPlaylist.cs` picks the next one. `ProjectM.cs` calls projectM, which
-  draws one picture, and `OpenGlStage.cs` shows it on every display. `Presets` has the ones that are built in.
+* `src/Fullscreen/` – the fullscreen visualizer. `HoldGesture.cs` is the long press and its bar, `StageWindow.cs` the window on each
+  display, `FullscreenShow.cs` the main loop, `PresetLibrary.cs` finds the presets and `PresetPlaylist.cs` picks the next one. `ProjectM.cs` calls projectM, which
+  draws one picture, and `OpenGlStage.cs` shows it on every display. `PresetMenu.cs` is the menu for choosing a preset and
+  `PresetMenuList.cs` its search and scrolling. `Presets` has the ones that are built in.
 * `native/` – the projectM library, and [how it was built](native/README.md). Your own build next to the exe is used instead.
 * `src/Native/AudioDevices.cs` – the outputs and inputs to listen to. `src/Native/AppVolume.cs` – finds the sound of the
   music app on any output and changes its volume.

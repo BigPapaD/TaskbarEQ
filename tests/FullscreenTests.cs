@@ -142,6 +142,85 @@ public sealed class FullscreenTests : IDisposable
     }
 
     [Fact]
+    public void A_chosen_preset_stays_on_until_the_next_key()
+    {
+        var playlist = Playlist(8);
+        playlist.Step(1);
+        playlist.Step(1);
+        string before = playlist.Current!.Id;
+        foreach (string id in new[] { playlist.All[0].Id, playlist.All[7].Id })
+        {
+            playlist.Pick(id);
+            Assert.Equal(id, playlist.Current!.Id);
+            Assert.False(playlist.IsChanging);
+            Assert.True(playlist.Changes); // the setting is not touched
+            Assert.False(playlist.IsOver(1000));
+            playlist.Step(-1);
+            Assert.Equal(before, playlist.Current!.Id);
+            Assert.True(playlist.IsChanging);
+        }
+        Assert.Equal(8, playlist.All.Distinct().Count());
+        playlist.Pick("missing");
+        Assert.Equal(before, playlist.Current!.Id);
+    }
+
+    [Fact]
+    public void The_switch_shows_and_sets_whether_presets_change()
+    {
+        var playlist = Playlist(8);
+        playlist.Switch();
+        Assert.False(playlist.Changes);
+        playlist.Switch();
+        Assert.True(playlist.IsChanging);
+        playlist.Pick("p3");
+        playlist.Switch(); // it looked switched off
+        Assert.True(playlist.IsChanging);
+    }
+
+    private static PresetMenuList MenuList(int own)
+    {
+        var list = new PresetMenuList(5);
+        list.SetPresets(Presets(own, "Pack/Own ").Append(new Preset("Zebra", () => [], IsBuiltIn: true)));
+        return list;
+    }
+
+    [Fact]
+    public void The_menu_lists_built_in_presets_first_and_searches_names_and_folders()
+    {
+        var list = MenuList(20);
+        Assert.Equal("Zebra", list.Current!.Id);
+        Assert.Equal(21, list.Shown.Count);
+        foreach (char c in "7 pack") list.Type(c);
+        Assert.Equal(["Pack/Own 17", "Pack/Own 7"], list.Shown.Select(p => p.Id));
+        Assert.Equal("Own 17", list.Current!.Name);
+        Assert.Equal("Pack", list.Current.Folder);
+        foreach (char c in "zz") list.Type(c);
+        Assert.Null(list.Current);
+        list.Move(1); // nothing there, and nothing goes wrong
+        list.Erase(all: true);
+        Assert.Equal(21, list.Shown.Count);
+    }
+
+    [Fact]
+    public void The_selection_stays_in_view_and_survives_a_longer_list()
+    {
+        var list = MenuList(20);
+        list.Move(int.MaxValue);
+        Assert.Equal((20, 16), (list.Selected, list.Top));
+        list.Move(-1);
+        Assert.Equal((19, 16), (list.Selected, list.Top));
+        list.Move(-int.MaxValue);
+        Assert.Equal((0, 0), (list.Selected, list.Top));
+        list.ScrollTo(99);
+        Assert.Equal((0, 16), (list.Selected, list.Top));
+        list.SelectRow(4);
+        string selected = list.Current!.Id;
+        list.SetPresets(Presets(500, "Pack/Own "));
+        Assert.Equal(selected, list.Current!.Id);
+        Assert.InRange(list.Selected - list.Top, 0, 4);
+    }
+
+    [Fact]
     public void Some_presets_are_built_in()
     {
         Assert.True(PresetLibrary.BuiltIn.Count >= 8);

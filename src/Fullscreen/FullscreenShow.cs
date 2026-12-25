@@ -30,8 +30,9 @@ internal sealed class FullscreenShow : IDisposable
 
     public bool IsRunning => _thread is { IsAlive: true };
 
-    /// <summary>Raised on the visualizer's own thread when it closes, with the preset that was on.</summary>
-    public event Action<string>? Closed;
+    /// <summary>Raised on the visualizer's own thread when it closes, with the preset that was on
+    /// and whether presets change automatically, which the menu can switch.</summary>
+    public event Action<string, bool>? Closed;
 
     /// <summary>Gets the slow part of starting out of the way.</summary>
     public static void Prepare() => Task.Run(() =>
@@ -135,6 +136,8 @@ internal sealed class FullscreenShow : IDisposable
         long started = Environment.TickCount64;
         var clock = Stopwatch.StartNew();
         bool shown = false;
+        using var menu = new MenuHost(windows, stage, playlist, broken => ShowCurrent(projectM, playlist, QuickBlendSeconds * options.Speed, broken));
+        bool menuTookEscape = false;
 
         while (outro < 1)
         {
@@ -161,6 +164,7 @@ internal sealed class FullscreenShow : IDisposable
             {
                 searching = false;
                 if (search.IsCompletedSuccessfully) playlist.Add(search.Result);
+                menu.PresetsChanged();
             }
             if (playlist.IsOver(dt))
             {
@@ -175,6 +179,7 @@ internal sealed class FullscreenShow : IDisposable
             projectM.Draw(presetTime, (int)MathF.Round(rate), stage.Framebuffer);
             float intro = Math.Min(1, time / IntroSeconds);
             float hint = Math.Clamp(time * 3 - 1, 0f, 1f) * Math.Clamp(HintSeconds - time, 0f, 1f);
+            menu.Update();
             stage.Show(shown ? Smooth(intro) * (1 - Smooth(outro)) : 0, hint * (1 - outro));
 
             if (!shown)
@@ -199,9 +204,12 @@ internal sealed class FullscreenShow : IDisposable
             // Asked for directly, because Windows doesn't always hand over the keyboard. That is done in every frame, so that
             // a key pressed for another window is forgotten.
             bool listens = focus || everywhere || !hadFocus;
-            bool escape = GetAsyncKeyState(VK_ESCAPE) != 0; // down now or tapped since the last frame
+            int escapeKey = GetAsyncKeyState(VK_ESCAPE); // down now or tapped since the last frame
+            bool escape = escapeKey != 0 && !menu.IsOpen && !menuTookEscape;
+            // The Esc that closes the menu must not close the visualizer too, however long it is held.
+            menuTookEscape = menu.IsOpen || menuTookEscape && (escapeKey & 0x8000) != 0;
             int steps = (Tapped(VK_RIGHT) ? 1 : 0) + (Tapped(VK_SPACE) ? 1 : 0) - (Tapped(VK_LEFT) ? 1 : 0);
-            if (listens && steps != 0)
+            if (listens && steps != 0 && !menu.IsOpen)
             {
                 playlist.Step(Math.Sign(steps));
                 ShowCurrent(projectM, playlist, QuickBlendSeconds * options.Speed);
@@ -213,7 +221,7 @@ internal sealed class FullscreenShow : IDisposable
             if (_stop) break;
             if (leave || outro > 0) outro += dt / OutroSeconds;
         }
-        if (!_stop && playlist.Current is Preset last) Closed?.Invoke(last.Id);
+        if (!_stop && playlist.Current is Preset last) Closed?.Invoke(last.Id, playlist.Changes);
     }
 
     private static OpenGlStage OpenStage(List<Screen> screens, List<StageWindow> windows, List<Bitmap> pictures)
@@ -243,7 +251,7 @@ internal sealed class FullscreenShow : IDisposable
     }
 
     /// <summary>Puts on the playlist's current preset, or the first one after it that works.</summary>
-    private static void ShowCurrent(ProjectM projectM, PresetPlaylist playlist, float blendSeconds)
+    private static void ShowCurrent(ProjectM projectM, PresetPlaylist playlist, float blendSeconds, Action<Preset>? broken = null)
     {
         while (playlist.Current is Preset preset)
         {
@@ -259,6 +267,7 @@ internal sealed class FullscreenShow : IDisposable
             if (problem is null) return;
             Log.Write($"Skipped the preset {preset.Id}: {problem}");
             playlist.Drop();
+            broken?.Invoke(preset);
         }
     }
 
@@ -266,6 +275,93 @@ internal sealed class FullscreenShow : IDisposable
         new(Math.Max(16, (int)(size.Width * scale)), Math.Max(16, (int)(size.Height * scale)));
 
     private static float Smooth(float x) => Math.Clamp(x, 0, 1) is var t ? t * t * (3 - 2 * t) : 0;
+
+    /// <summary>Opens the preset menu on the display where it is asked for, and does what is chosen in it.</summary>
+    private sealed class MenuHost : IDisposable
+    {
+        private readonly List<StageWindow> _windows;
+        private readonly OpenGlStage _stage;
+        private readonly PresetPlaylist _playlist;
+        private readonly Action<Action<Preset>> _showCurrent;
+        private PresetMenu? _menu;
+        private int _display;
+
+        /// <param name="showCurrent">Puts on the playlist's current preset, and names the ones that don't work.</param>
+        public MenuHost(List<StageWindow> windows, OpenGlStage stage, PresetPlaylist playlist, Action<Action<Preset>> showCurrent)
+        {
+            (_windows, _stage, _playlist, _showCurrent) = (windows, stage, playlist, showCurrent);
+            for (int i = 0; i < windows.Count; i++)
+            {
+                int display = i;
+                windows[i].MenuRequested += () => Open(display);
+            }
+        }
+
+        public bool IsOpen => _menu is not null;
+
+        private void Open(int display)
+        {
+            bool again = _menu is not null && display == _display;
+            Close();
+            if (again) return; // a second right-click closes it
+            _display = display;
+            _menu = new PresetMenu(_windows[display].Size);
+            _menu.CloseRequested += Close;
+            _menu.SwitchClicked += _playlist.Switch;
+            _menu.Picked += Play;
+            _menu.SetState(_playlist.Current?.Id, _playlist.IsChanging);
+            _menu.SetPresets(_playlist.All, goToPlaying: true);
+            foreach (var window in _windows) window.Menu = _menu;
+            _windows[display].TakesMouse = true;
+        }
+
+        private void Close()
+        {
+            if (_menu is null) return;
+            foreach (var window in _windows)
+            {
+                window.Menu = null;
+                window.TakesMouse = false;
+            }
+            _stage.SetOverlay(_display, null, default);
+            _menu.Dispose();
+            _menu = null;
+        }
+
+        private void Play(Preset preset)
+        {
+            if (preset.Id == _playlist.Current?.Id)
+            {
+                _playlist.Pick(preset.Id); // stays on from now
+                return;
+            }
+            _playlist.Pick(preset.Id);
+            bool complete = true;
+            _showCurrent(broken =>
+            {
+                complete = false;
+                if (broken.Id == preset.Id) _menu?.Say($"\u201c{preset.Name}\u201d doesn't work, so another one is on.");
+            });
+            if (!complete) PresetsChanged();
+        }
+
+        public void PresetsChanged() => _menu?.SetPresets(_playlist.All, goToPlaying: false);
+
+        /// <summary>Call before every frame.</summary>
+        public void Update()
+        {
+            if (_menu is null) return;
+            _menu.SetState(_playlist.Current?.Id, _playlist.IsChanging);
+            if (!_menu.Changed) return;
+            using var picture = _menu.Draw();
+            var window = _windows[_display].Size;
+            var at = _menu.Bounds;
+            _stage.SetOverlay(_display, picture, new RectangleF(at.X / (float)window.Width, at.Y / (float)window.Height,
+                at.Width / (float)window.Width, at.Height / (float)window.Height));
+        }
+
+        public void Dispose() => _menu?.Dispose();
+    }
 
     /// <summary>
     /// Brings the sound waves to the same height for loud and quiet recordings. The gain drops at once and recovers over a few
@@ -342,9 +438,9 @@ internal sealed class FullscreenShow : IDisposable
 
     private static Bitmap DrawHint(int screenHeight)
     {
-        const string text = "Esc to leave   \u2022   \u2190 \u2192 for another preset";
+        const string text = "Esc to leave   \u2022   \u2190 \u2192 for another preset   \u2022   Right-click to choose one";
         float size = screenHeight / 45f;
-        var picture = new Bitmap((int)(size * 24), (int)(size * 2.4f), PixelFormat.Format32bppPArgb);
+        var picture = new Bitmap((int)(size * 38), (int)(size * 2.4f), PixelFormat.Format32bppPArgb);
         using var g = Graphics.FromImage(picture);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAlias;
@@ -355,69 +451,6 @@ internal sealed class FullscreenShow : IDisposable
         using var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         g.DrawString(text, font, Brushes.White, new RectangleF(0, 0, picture.Width, picture.Height), format);
         return picture;
-    }
-
-    /// <summary>Covers one monitor, above the taskbar and without a mouse pointer.</summary>
-    private sealed class StageWindow : NativeWindow
-    {
-        private const int WS_POPUP = unchecked((int)0x80000000);
-        private const int WS_EX_TOPMOST = 0x8, CS_OWNDC = 0x20, DWMWA_CLOAK = 13;
-        private const int WM_ERASEBKGND = 0x14, WM_SETCURSOR = 0x20, WM_DISPLAYCHANGE = 0x7E;
-        private const int WM_RBUTTONDOWN = 0x204, WM_CLOSE = 0x10;
-        private static readonly IntPtr HWND_TOPMOST = -1;
-        private readonly Rectangle _bounds;
-
-        public StageWindow(Rectangle bounds)
-        {
-            _bounds = bounds;
-            CreateHandle(new CreateParams
-            {
-                Caption = "TaskbarEQ",
-                ClassStyle = CS_OWNDC,
-                Style = WS_POPUP,
-                ExStyle = WS_EX_TOPMOST | NativeMethods.WS_EX_TOOLWINDOW,
-                X = bounds.X, Y = bounds.Y, Width = bounds.Width, Height = bounds.Height,
-            });
-        }
-
-        public long ClickedAt { get; private set; }
-        public bool DisplayChanged { get; private set; }
-
-        /// <summary>Opens it, but keeps it off the screen until <see cref="Uncover"/>: a new OpenGL window can be black for a moment.</summary>
-        public void Show()
-        {
-            Cloak(true);
-            NativeMethods.SetWindowPos(Handle, HWND_TOPMOST, _bounds.X, _bounds.Y, _bounds.Width, _bounds.Height, NativeMethods.SWP_SHOWWINDOW);
-        }
-
-        public void Uncover() => Cloak(false);
-
-        private void Cloak(bool on)
-        {
-            int value = on ? 1 : 0;
-            _ = DwmSetWindowAttribute(Handle, DWMWA_CLOAK, ref value, sizeof(int));
-        }
-
-        protected override void WndProc(ref Message m)
-        {
-            switch (m.Msg)
-            {
-                case WM_ERASEBKGND:
-                    m.Result = 1;
-                    return;
-                case WM_SETCURSOR:
-                    SetCursor(IntPtr.Zero);
-                    m.Result = 1;
-                    return;
-                case NativeMethods.WM_LBUTTONDOWN or WM_RBUTTONDOWN:
-                    ClickedAt = Environment.TickCount64;
-                    return;
-                case WM_DISPLAYCHANGE or WM_CLOSE:
-                    DisplayChanged = true;
-                    return;
-            }
-            base.WndProc(ref m);
-        }
     }
 
     private const int VK_ESCAPE = 0x1B, VK_SPACE = 0x20, VK_LEFT = 0x25, VK_RIGHT = 0x27;
@@ -431,12 +464,6 @@ internal sealed class FullscreenShow : IDisposable
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int key);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr SetCursor(IntPtr cursor);
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
     [DllImport("kernel32.dll")]
     private static extern uint SetThreadExecutionState(uint flags);

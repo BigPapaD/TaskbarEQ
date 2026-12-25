@@ -9,8 +9,17 @@ internal sealed class PresetPlaylist(bool changes, Random random)
     private readonly List<Preset> _order = []; // up to _current what was on, then what comes
     private int _current;
     private float _left = MaxSeconds;
+    private bool _changes = changes;
+    private bool _picked; // the current one was chosen, so it stays
 
     public int Count => _order.Count;
+    public IReadOnlyList<Preset> All => _order;
+
+    /// <summary>The setting, whether or not a chosen preset is staying on right now.</summary>
+    public bool Changes => _changes;
+
+    /// <summary>Whether another preset will come by itself.</summary>
+    public bool IsChanging => _changes && !_picked;
 
     public Preset? Current => _order.Count == 0 ? null : _order[_current];
 
@@ -25,9 +34,32 @@ internal sealed class PresetPlaylist(bool changes, Random random)
         if (chosen > 0) (_order[0], _order[chosen]) = (_order[chosen], _order[0]);
     }
 
+    /// <summary>Goes to this preset, which then stays on until <see cref="Step"/> or <see cref="Switch"/>.</summary>
+    public void Pick(string id)
+    {
+        int at = _order.FindIndex(p => p.Id == id);
+        if (at < 0) return;
+        _picked = true;
+        if (at == _current) return;
+        // It becomes the next one, so that going back leads to the one that was on.
+        var preset = _order[at];
+        _order.RemoveAt(at);
+        if (at < _current) _current--;
+        _order.Insert(++_current, preset);
+    }
+
+    /// <summary>Switches changing by itself on or off.</summary>
+    public void Switch()
+    {
+        _changes = !IsChanging;
+        _picked = false;
+        _left = MinSeconds;
+    }
+
     /// <summary>Goes forward (1) or back (-1).</summary>
     public void Step(int by)
     {
+        _picked = false;
         _left = MinSeconds + random.NextSingle() * (MaxSeconds - MinSeconds);
         if (_order.Count < 2) return;
         int next = _current + by;
@@ -52,7 +84,7 @@ internal sealed class PresetPlaylist(bool changes, Random random)
     }
 
     /// <summary>Whether it is time for the next one.</summary>
-    public bool IsOver(float dt) => changes && (_left -= dt) <= 0;
+    public bool IsOver(float dt) => IsChanging && (_left -= dt) <= 0;
 
     private void Shuffle(int from)
     {

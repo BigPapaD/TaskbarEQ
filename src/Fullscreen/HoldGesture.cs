@@ -2,84 +2,112 @@ using System.Drawing.Drawing2D;
 
 namespace TaskbarEQ.Fullscreen;
 
+/// <summary>The warning screen of a long press.</summary>
+/// <param name="Shown">How far it has replaced the player, 0..1.</param>
+/// <param name="Progress">How full its bar is, 0..1.</param>
+internal readonly record struct HoldWarning(float Shown, float Progress);
+
 /// <summary>
-/// Holding the mouse button down on the visualizer: nothing visible happens for three seconds, then the player turns into
-/// a warning screen that asks to keep holding, and when its bar is full the fullscreen visualizer opens.
+/// Holding the mouse button down on the visualizer: after a while the player turns into a warning screen that asks to
+/// keep holding, and when its bar is full the fullscreen visualizer opens. Letting go turns it back into the player.
 /// </summary>
 internal sealed class HoldGesture : IDisposable
 {
-    private const int QuietMs = 3000;
+    private const int QuietMs = 2200; // nothing visible happens: it may still be an ordinary click
+    private const int AppearMs = 800; // so that the bar starts after three seconds
     private const int BarMs = 2000;
+    private const int VanishMs = 300;
 
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 15 };
-    private long _since;
+    private bool _held;
+    private long _since; // when it was pressed
+    private long _last;  // when the timer ran before
 
     public HoldGesture() => _timer.Tick += (_, _) => OnTick();
 
-    /// <summary>The bar has to be redrawn (or has just gone).</summary>
+    /// <summary>The warning has to be redrawn (or has just gone).</summary>
     public event Action? Changed;
 
-    /// <summary>The bar has just appeared, so the visualizer will probably be needed in a moment.</summary>
-    public event Action? BarShown;
+    /// <summary>The warning begins to appear, so the visualizer will probably be needed in a moment.</summary>
+    public event Action? WarningShown;
 
     public event Action? Completed;
 
-    /// <summary>How full the bar is, 0..1; null while there is none.</summary>
-    public float? Progress { get; private set; }
+    /// <summary>What to draw over the player; null while there is nothing.</summary>
+    public HoldWarning? Warning { get; private set; }
 
     public void Begin()
     {
-        _since = Environment.TickCount64;
+        _held = true;
+        _since = _last = Environment.TickCount64;
         _timer.Start();
     }
 
-    /// <summary>The button was released. Returns true if the bar was showing, so that this wasn't an ordinary click.</summary>
+    /// <summary>The button was released. Returns true if the warning had begun to appear, so that this wasn't an ordinary click.</summary>
     public bool End()
     {
-        _timer.Stop();
-        bool shown = Progress is not null;
-        Progress = null;
-        if (shown) Changed?.Invoke();
-        return shown;
+        bool longPress = _held && Environment.TickCount64 - _since >= QuietMs && Warning is not null;
+        _held = false; // the timer goes on until the warning has gone
+        return longPress;
     }
 
     private void OnTick()
     {
-        long held = Environment.TickCount64 - _since;
-        if (held < QuietMs) return;
-        bool first = Progress is null;
-        Progress = Math.Min(1f, (held - QuietMs) / (float)BarMs);
-        if (first) BarShown?.Invoke();
-        if (Progress < 1f)
+        long now = Environment.TickCount64, held = now - _since;
+        float passed = now - _last;
+        _last = now;
+        bool warns = _held && held >= QuietMs;
+        if (!warns)
         {
-            Changed?.Invoke();
+            if (Warning is HoldWarning old)
+            {
+                float left = old.Shown - passed / VanishMs;
+                Warning = left > 0 ? old with { Shown = left } : null;
+                Changed?.Invoke();
+            }
+            if (!_held && Warning is null) _timer.Stop();
             return;
         }
-        End();
+
+        bool first = Warning is null;
+        Warning = new HoldWarning(Math.Min(1f, (held - QuietMs) / (float)AppearMs), Math.Clamp((held - QuietMs - AppearMs) / (float)BarMs, 0f, 1f));
+        if (first) WarningShown?.Invoke();
+        Changed?.Invoke();
+        if (Warning.Value.Progress < 1f) return;
+        _held = false;
         Completed?.Invoke();
     }
 
     /// <summary>
     /// Draws the warning screen over the whole player, in the style of the alert displays in Evangelion: red on black,
-    /// with striped bands that say "warning" above and below the bar.
+    /// with striped bands that say "warning" above and below the bar. While it appears, the player darkens, the bands
+    /// slide in from the edges, and then the text and the bar light up from left to right.
     /// </summary>
-    public static void Draw(Graphics g, RectangleF area, float scale, float progress)
+    public static void Draw(Graphics g, RectangleF area, float scale, HoldWarning warning)
     {
+        float progress = warning.Progress;
+        float dark = Ease(warning.Shown / 0.6f), slide = Ease((warning.Shown - 0.1f) / 0.6f), lights = Ease((warning.Shown - 0.45f) / 0.55f);
         var state = g.Save();
         g.SetClip(area, CombineMode.Intersect);
-        g.FillRectangle(Brushes.Black, area);
+        using (var black = new SolidBrush(Color.FromArgb((int)(255 * dark), 0, 0, 0))) g.FillRectangle(black, area);
 
         float band = Math.Min(12 * scale, area.Height * 0.25f);
-        float shift = progress * 60 * scale;
-        DrawBand(g, new RectangleF(area.X, area.Y, area.Width, band), scale, shift);
-        DrawBand(g, new RectangleF(area.X, area.Bottom - band, area.Width, band), scale, -shift);
+        // The stripes already move while they slide in, at the speed they go on with.
+        float shift = (progress + (warning.Shown - 1) * AppearMs / BarMs) * 60 * scale, outside = band * (1 - slide);
+        DrawBand(g, new RectangleF(area.X, area.Y - outside, area.Width, band), scale, shift);
+        DrawBand(g, new RectangleF(area.X, area.Bottom - band + outside, area.Width, band), scale, -shift);
+        if (lights <= 0)
+        {
+            g.Restore(state);
+            return;
+        }
 
         float left = area.X + 6 * scale, right = area.Right - 6 * scale;
         float top = area.Y + band + 1 * scale, bottom = area.Bottom - band - 2 * scale;
         float bar = Math.Max(3 * scale, (bottom - top) * 0.24f);
         float line = bottom - bar - top - 1 * scale;
 
-        using var red = new SolidBrush(Red);
+        using var red = new SolidBrush(Color.FromArgb((int)(255 * lights), Red));
         string percent = $"{(int)(progress * 100):00}%";
         bool wide = area.Width > 130 * scale;
         float percentWidth = wide ? 34 * scale : 0;
@@ -91,7 +119,7 @@ internal sealed class HoldGesture : IDisposable
         int blocks = Math.Max(8, (int)((right - left) / (7 * scale)));
         float step = (right - left) / blocks, lit = progress * blocks, slant = bar * 0.5f;
         using var off = new SolidBrush(Color.FromArgb(70, 12, 8));
-        for (int i = 0; i < blocks; i++)
+        for (int i = 0; i < blocks * lights; i++)
         {
             float x = left + i * step, w = step - 1.5f * scale;
             g.FillPolygon(i < lit ? red : off, new PointF[]
@@ -100,6 +128,13 @@ internal sealed class HoldGesture : IDisposable
             });
         }
         g.Restore(state);
+    }
+
+    /// <summary>Starts and stops gently.</summary>
+    private static float Ease(float t)
+    {
+        t = Math.Clamp(t, 0f, 1f);
+        return t * t * (3 - 2 * t);
     }
 
     private static readonly Color Red = Color.FromArgb(255, 34, 16);

@@ -70,10 +70,10 @@ internal sealed class TaskbarWidget : NativeWindow, IDisposable
 
         _hold.Changed += () =>
         {
-            _view.HoldProgress = _hold.Progress;
+            _view.HoldWarning = _hold.Warning;
             Render();
         };
-        _hold.BarShown += () => HoldNoticed?.Invoke();
+        _hold.WarningShown += () => HoldNoticed?.Invoke();
         _hold.Completed += () =>
         {
             _view.Pressed = WidgetPart.None;

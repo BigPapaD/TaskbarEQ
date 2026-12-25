@@ -14,8 +14,8 @@ internal sealed unsafe class OpenGlStage : IDisposable
     {
         public IntPtr Window, Device;
         public Size Size;
-        public uint Desktop, Hint;
-        public RectangleF HintArea;
+        public uint Desktop, Hint, Overlay; // 0: there is no overlay
+        public RectangleF HintArea, OverlayArea;
     }
 
     private const float MaxFramesPerSecond = 90; // many presets move by the frame, so more would make them race
@@ -104,6 +104,18 @@ internal sealed unsafe class OpenGlStage : IDisposable
         glClear(GL_COLOR_BUFFER_BIT);
     }
 
+    /// <summary>Puts a picture on top of one of the windows, instead of the one before.</summary>
+    /// <param name="index">Which window, in the order they were added.</param>
+    /// <param name="area">Where, as a part of the window.</param>
+    public void SetOverlay(int index, Bitmap? picture, RectangleF area)
+    {
+        var o = _outputs[index];
+        MakeCurrent(o.Device);
+        if (o.Overlay != 0) Delete(ref o.Overlay);
+        if (picture is not null) o.Overlay = Upload(picture);
+        o.OverlayArea = area;
+    }
+
     /// <summary>Call before drawing to <see cref="Framebuffer"/>.</summary>
     public void Begin() => MakeCurrent(_outputs[0].Device);
 
@@ -128,14 +140,15 @@ internal sealed unsafe class OpenGlStage : IDisposable
             Gl.BindVertexArray(_vertices);
             Bind(0, _picture);
             Bind(1, o.Desktop);
-            Bind(2, o.Hint);
+            Bind(2, o.Overlay != 0 ? o.Overlay : o.Hint); // one on top is enough
+            var top = o.Overlay != 0 ? o.OverlayArea : o.HintArea;
 
             // Fills the window; what sticks out on another shape of monitor is cut off on both sides.
             float window = o.Size.Width / (float)o.Size.Height, picture = PictureSize.Width / (float)PictureSize.Height;
             float width = Math.Min(1, window / picture), height = Math.Min(1, picture / window);
             Gl.Uniform4f(_areaAt, (1 - width) / 2, (1 - height) / 2, width, height);
-            Gl.Uniform4f(_hintAreaAt, o.HintArea.X, o.HintArea.Y, o.HintArea.Width, o.HintArea.Height);
-            Gl.Uniform4f(_amountsAt, visible, hint, 0, 0);
+            Gl.Uniform4f(_hintAreaAt, top.X, top.Y, top.Width, top.Height);
+            Gl.Uniform4f(_amountsAt, visible, o.Overlay != 0 ? visible : hint, 0, 0);
             glDrawArrays(GL_TRIANGLES, 0, 3);
             SwapBuffers(o.Device);
         }
