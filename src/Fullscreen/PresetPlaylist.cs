@@ -10,6 +10,7 @@ internal sealed class PresetPlaylist(bool changes, Random random)
     private int _current;
     private float _left = MaxSeconds;
     private bool _changes = changes;
+    private string? _awaited; // the one to begin with, while it hasn't been found yet
     private bool _picked; // the current one was chosen, so it stays
 
     public int Count => _order.Count;
@@ -23,15 +24,33 @@ internal sealed class PresetPlaylist(bool changes, Random random)
 
     public Preset? Current => _order.Count == 0 ? null : _order[_current];
 
+    /// <summary>Id of the preset to begin with next time: the one that is on, unless the one asked for is still being looked for.</summary>
+    public string? Last => _awaited ?? Current?.Id;
+
     /// <summary>Mixes these into what comes next.</summary>
-    /// <param name="first">The one to begin with, if it is among them and nothing has been on yet.</param>
-    public void Add(IEnumerable<Preset> presets, string? first = null)
+    /// <param name="first">The one to begin with, if nothing has been on yet.</param>
+    /// <param name="moreToCome">Whether <paramref name="first"/> may still come with a later call. It goes on then, unless
+    /// something else was chosen meanwhile.</param>
+    /// <returns>True if another preset is on now.</returns>
+    public bool Add(IEnumerable<Preset> presets, string? first = null, bool moreToCome = false)
     {
         bool begins = _order.Count == 0;
+        first ??= _awaited;
         _order.AddRange(presets);
         Shuffle(begins ? 0 : _current + 1);
         int chosen = begins && first is not null ? _order.FindIndex(p => p.Id == first) : -1;
         if (chosen > 0) (_order[0], _order[chosen]) = (_order[chosen], _order[0]);
+        if (begins)
+        {
+            _awaited = moreToCome && chosen < 0 ? first : null;
+            return _order.Count > 0;
+        }
+
+        int late = _awaited is null ? -1 : _order.FindIndex(p => p.Id == _awaited);
+        _awaited = null;
+        if (late < 0) return false;
+        GoTo(late);
+        return true;
     }
 
     /// <summary>Goes to this preset, which then stays on until <see cref="Step"/> or <see cref="Switch"/>.</summary>
@@ -40,6 +59,12 @@ internal sealed class PresetPlaylist(bool changes, Random random)
         int at = _order.FindIndex(p => p.Id == id);
         if (at < 0) return;
         _picked = true;
+        _awaited = null;
+        GoTo(at);
+    }
+
+    private void GoTo(int at)
+    {
         if (at == _current) return;
         // It becomes the next one, so that going back leads to the one that was on.
         var preset = _order[at];
@@ -53,6 +78,7 @@ internal sealed class PresetPlaylist(bool changes, Random random)
     {
         _changes = !IsChanging;
         _picked = false;
+        _awaited = null;
         _left = MinSeconds;
     }
 
@@ -60,6 +86,7 @@ internal sealed class PresetPlaylist(bool changes, Random random)
     public void Step(int by)
     {
         _picked = false;
+        _awaited = null;
         _left = MinSeconds + random.NextSingle() * (MaxSeconds - MinSeconds);
         if (_order.Count < 2) return;
         int next = _current + by;

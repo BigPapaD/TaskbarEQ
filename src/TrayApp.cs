@@ -57,7 +57,7 @@ internal sealed class TrayApp : ApplicationContext
         _fullscreen.Closed += (preset, changes) => _invoker.BeginInvoke(() =>
         {
             _settings.FullscreenPreset = preset;
-            _settings.FullscreenChanges = changes;
+            if (changes is bool switched) _settings.FullscreenChanges = switched; // or it may have changed in the settings window meanwhile
             _settings.Save();
             if (SettingsOpen) _settingsForm!.RefreshValues();
         });

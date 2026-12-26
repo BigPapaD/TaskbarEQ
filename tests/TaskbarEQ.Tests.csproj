@@ -22,6 +22,7 @@
     <Compile Include="..\src\Native\AppNames.cs" LinkBase="src" />
     <Compile Include="..\src\Native\AudioDevices.cs" LinkBase="src" />
     <Compile Include="..\src\Fullscreen\FullscreenOptions.cs" LinkBase="src" />
+    <Compile Include="..\src\Fullscreen\Pace.cs" LinkBase="src" />
     <Compile Include="..\src\Fullscreen\PresetLibrary.cs" LinkBase="src" />
     <Compile Include="..\src\Fullscreen\PresetMenuList.cs" LinkBase="src" />
     <Compile Include="..\src\Fullscreen\PresetPlaylist.cs" LinkBase="src" />

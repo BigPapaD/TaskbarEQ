@@ -7,6 +7,8 @@ namespace TaskbarEQ;
 internal static class Autostart
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    // Where Windows notes what was switched off in Task Manager or its settings. The Run key stays as it is then.
+    private const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
     private const string ValueName = "TaskbarEQ";
 
     public static bool IsEnabled
@@ -14,7 +16,9 @@ internal static class Autostart
         get
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunKey);
-            return key?.GetValue(ValueName) is string;
+            if (key?.GetValue(ValueName) is not string) return false;
+            using var approved = Registry.CurrentUser.OpenSubKey(ApprovedKey);
+            return !IsSwitchedOff(approved?.GetValue(ValueName));
         }
     }
 
@@ -24,6 +28,8 @@ internal static class Autostart
         if (enabled)
         {
             key.SetValue(ValueName, CommandFor(Environment.ProcessPath!));
+            using var approved = Registry.CurrentUser.OpenSubKey(ApprovedKey, writable: true);
+            approved?.DeleteValue(ValueName, throwOnMissingValue: false); // without a note it is on
         }
         else
         {
@@ -57,6 +63,9 @@ internal static class Autostart
         string registered = command.Trim().Trim('"');
         return !registered.Equals(exe, StringComparison.OrdinalIgnoreCase) && !exists(registered);
     }
+
+    /// <summary>Whether Windows' note says that it doesn't start this app: the first byte is odd then.</summary>
+    internal static bool IsSwitchedOff(object? note) => note is byte[] { Length: > 0 } bytes && (bytes[0] & 1) != 0;
 
     private static string CommandFor(string exe) => $"\"{exe}\"";
 }
