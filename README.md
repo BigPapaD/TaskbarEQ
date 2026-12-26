@@ -74,7 +74,7 @@ The color themes:
 | ⏯ | Play / pause |
 | ⏭ | Next track (or skip ahead, see menu) |
 | Click the visualizer | Next mode |
-| Hold the visualizer for 5 seconds | [Fullscreen visualizer](#fullscreen-visualizer) |
+| Click and hold the visualizer (5 seconds) | [Fullscreen visualizer](#fullscreen-visualizer) |
 | Timeline under the title | Click or drag to seek |
 | Mouse wheel on the track name | Volume of the app that plays the music, as in Windows' volume mixer |
 | Mouse wheel elsewhere | System volume |
@@ -113,7 +113,7 @@ built in, and you can add thousands more.
 > [!WARNING]
 > Many presets flash or flicker fast, which may trigger seizures in people with photosensitive epilepsy. Presets are not checked for this.
 
-**Open it** from the right-click menu, or hold the mouse button down on the visualizer for 5 seconds. After about 2 seconds the
+**Open it** from the right-click menu, or hold the mouse button down on the visualizer for 5 seconds (you can change that in the settings). After about 2 seconds the
 player starts to turn into a "keep holding" screen with a bar; let go before the bar is full to cancel.
 
 | Key | Action |
@@ -123,8 +123,9 @@ player starts to turn into a "keep holding" screen with a bar; let go before the
 | Right-click, or M | Choose a preset |
 | Esc, or a click | Leave |
 
-**Choose a preset** from the menu that a right-click opens; the visualizer goes on behind it. It lists the built-in presets and
-[your own](#adding-presets). Type to search in their names and folders, then click one, or press Enter. It stays on until you press an arrow key, and
+**Choose a preset** from the menu that a right-click opens; the visualizer goes on behind it. It shows the folders
+of [your own presets](#adding-presets), and the built-in ones in a folder called Default. Click a folder to open it, and the first row to go back; →, ← and
+Backspace do the same. Or type to search in all names and folders. Click a preset, or press Enter, to play it. It stays on until you press an arrow key, and
 the menu stays open so that you can try others. The switch at the bottom turns changing automatically on or off. Esc, another right-click, or a click next to
 the menu closes it.
 
@@ -136,11 +137,12 @@ Settings → Fullscreen visualizer has:
   arrow key.
 * **Your own MilkDrop presets**: opens the folder for them.
 * **Strength**: how fast it moves and how large the sound waves are.
+* **Click and hold time**: how long to hold the visualizer to open this one, from 1 to 10 seconds.
 
 ### Adding presets
 
-Put `.milk` files, and the pictures (textures) they use, in `%AppData%\TaskbarEQ\Presets`. Folders inside it are fine too, and new files
-count from the next time you open the visualizer. The projectM team collects presets on GitHub (Code → Download ZIP, then unpack it into the folder):
+Put `.milk` files, and the pictures (textures) they use, in `%AppData%\TaskbarEQ\Presets`. To organize them, make folders
+inside it, also in one another: the menu shows the same ones. New files count from the next time you open the visualizer. The projectM team collects presets on GitHub (Code → Download ZIP, then unpack it into the folder):
 
 * [MilkDrop's original presets](https://github.com/projectM-visualizer/presets-milkdrop-original), about 550
 * [Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop), about 9,800
@@ -212,7 +214,7 @@ visualizer's picture.
 * `src/Fullscreen/` – the fullscreen visualizer. `HoldGesture.cs` is the long press and its bar, `StageWindow.cs` the window on each
   display, `FullscreenShow.cs` the main loop, `PresetLibrary.cs` finds the presets and `PresetPlaylist.cs` picks the next one. `Pace.cs` lowers the resolution on slow graphics chips. `ProjectM.cs` calls projectM, which
   draws one picture, and `OpenGlStage.cs` shows it on every display. `PresetMenu.cs` is the menu for choosing a preset and
-  `PresetMenuList.cs` its search and scrolling. `Presets` has the ones that are built in.
+  `PresetMenuList.cs` its folders, search and scrolling. `Presets` has the ones that are built in.
 * `native/` – the projectM library, and [how it was built](native/README.md). Your own build next to the exe is used instead.
 * `src/Native/AudioDevices.cs` – the outputs and inputs to listen to. `src/Native/AppVolume.cs` – finds the sound of the
   music app on any output and changes its volume.

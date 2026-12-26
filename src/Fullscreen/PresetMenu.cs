@@ -5,7 +5,7 @@ using System.Drawing.Text;
 namespace TaskbarEQ.Fullscreen;
 
 /// <summary>
-/// The menu over the fullscreen visualizer for choosing a preset: a search, the list and a switch. It is drawn into a picture
+/// The menu over the fullscreen visualizer for choosing a preset: a search, the folders with presets and a switch. It is drawn into a picture
 /// that goes on top of the visualizer, because a normal menu would end up behind it or take its keyboard away.
 /// </summary>
 internal sealed class PresetMenu : IDisposable
@@ -13,6 +13,7 @@ internal sealed class PresetMenu : IDisposable
     private const int ListRows = 14;
     private static readonly Color Back = Color.FromArgb(235, 22, 22, 26), Field = Color.FromArgb(255, 42, 42, 48);
     private static readonly Color Accent = Color.FromArgb(255, 88, 166, 255), Dim = Color.FromArgb(255, 165, 165, 175);
+    private static readonly Color FolderColor = Color.FromArgb(255, 232, 190, 92);
 
     private readonly PresetMenuList _list = new(ListRows);
     private readonly float _row; // height of one
@@ -59,7 +60,7 @@ internal sealed class PresetMenu : IDisposable
     public void SetPresets(IEnumerable<Preset> presets, bool goToPlaying)
     {
         _list.SetPresets(presets);
-        if (goToPlaying && _playing is not null) _list.Select(_playing);
+        if (goToPlaying && _playing is not null) _list.GoTo(_playing);
         Changed = true;
     }
 
@@ -87,7 +88,9 @@ internal sealed class PresetMenu : IDisposable
         switch (key)
         {
             case Keys.Escape: CloseRequested?.Invoke(); return;
-            case Keys.Enter: Pick(); break;
+            case Keys.Enter: Choose(); break;
+            case Keys.Right: _list.Open(); break;
+            case Keys.Left: _list.GoUp(); break;
             case Keys.Up: _list.Move(-1); break;
             case Keys.Down: _list.Move(1); break;
             case Keys.PageUp: _list.Move(-ListRows); break;
@@ -102,7 +105,11 @@ internal sealed class PresetMenu : IDisposable
     public void Type(char letter)
     {
         const char backspace = '\b', controlBackspace = '\x7f';
-        if (letter is backspace or controlBackspace) _list.Erase(letter == controlBackspace);
+        if (letter is backspace or controlBackspace)
+        {
+            if (_list.Search.Length > 0) _list.Erase(letter == controlBackspace);
+            else _list.GoUp();
+        }
         else _list.Type(letter);
         Changed = true;
     }
@@ -119,7 +126,7 @@ internal sealed class PresetMenu : IDisposable
         if (row >= 0)
         {
             _list.SelectRow(row);
-            Pick();
+            Choose();
         }
         else if (at.X >= _rows.Right && at.Y >= _bar.Top && at.Y < _bar.Bottom && _list.LastTop > 0)
         {
@@ -159,9 +166,10 @@ internal sealed class PresetMenu : IDisposable
         Changed = true;
     }
 
-    private void Pick()
+    /// <summary>Opens the selected folder, or plays the selected preset.</summary>
+    private void Choose()
     {
-        if (_list.Current is not Preset preset) return;
+        if (_list.Open() || _list.Current?.Preset is not Preset preset) return;
         _message = null;
         Picked?.Invoke(preset);
     }
@@ -195,28 +203,31 @@ internal sealed class PresetMenu : IDisposable
 
         Box(g, _search, Field, _row * 0.2f);
         var inSearch = RectangleF.Inflate(_search, -_row * 0.35f, 0);
-        if (_list.Search.Length == 0) Text(g, "Type to search", _font, Dim, inSearch);
+        if (_list.Search.Length == 0) Text(g, "Type to search all folders", _font, Dim, inSearch);
         else Text(g, _list.Search + "\u2502", _font, Color.White, inSearch, cutLeft: true);
-        string count = $"{_list.Shown.Count:N0} preset{(_list.Shown.Count == 1 ? "" : "s")}";
+        string count = $"{_list.Count:N0} preset{(_list.Count == 1 ? "" : "s")}";
         if (_list.Search.Length < 30) Text(g, count, _small, Dim, inSearch, right: true);
 
         for (int row = 0; row < ListRows && _list.Top + row < _list.Shown.Count; row++)
         {
             int index = _list.Top + row;
-            var preset = _list.Shown[index];
+            var item = _list.Shown[index];
             var place = new RectangleF(_rows.X, _rows.Y + row * _row, _rows.Width, _row);
-            bool playing = preset.Id == _playing;
+            // A folder with the preset that is on is marked too.
+            bool playing = item.Preset is Preset preset ? preset.Id == _playing : !item.GoesUp && _list.IsPlayingInside(item, _playing);
             if (index == _list.Selected) Box(g, place, Color.FromArgb(255, 58, 62, 74), _row * 0.15f);
             else if (row == _hover) Box(g, place, Field, _row * 0.15f);
-            if (playing)
+            if (item.GoesUp) Arrow(g, place, Dim);
+            else if (item.Preset is null) FolderIcon(g, place, playing ? Accent : FolderColor);
+            else if (playing)
             {
                 float s = _row * 0.16f, x = place.X + _row * 0.45f, y = place.Y + _row / 2;
                 using var brush = new SolidBrush(Accent);
                 g.FillPolygon(brush, [new PointF(x - s, y - s * 1.2f), new PointF(x + s * 1.2f, y), new PointF(x - s, y + s * 1.2f)]);
             }
-            float left = place.X + _row * 0.9f, folder = place.Width * 0.2f;
-            Text(g, preset.Name, _font, playing ? Accent : Color.White, RectangleF.FromLTRB(left, place.Top, place.Right - folder - _row * 0.3f, place.Bottom));
-            Text(g, preset.Folder, _small, Dim, RectangleF.FromLTRB(place.Right - folder, place.Top, place.Right - _row * 0.2f, place.Bottom), right: true);
+            float left = place.X + _row * 0.9f, note = place.Width * 0.2f;
+            Text(g, item.Name, _font, item.GoesUp ? Dim : playing ? Accent : Color.White, RectangleF.FromLTRB(left, place.Top, place.Right - note - _row * 0.3f, place.Bottom));
+            Text(g, item.Note, _small, Dim, RectangleF.FromLTRB(place.Right - note, place.Top, place.Right - _row * 0.2f, place.Bottom), right: true);
         }
         if (_list.Shown.Count == 0) Text(g, "No preset fits", _font, Dim, new RectangleF(_rows.X + _row * 0.9f, _rows.Y, _rows.Width - _row, _row));
         if (_list.LastTop > 0) Box(g, Handle(), Color.FromArgb(255, 110, 110, 120), _bar.Width / 2);
@@ -229,6 +240,21 @@ internal sealed class PresetMenu : IDisposable
         Text(g, _message ?? "Click or Enter plays a preset, and it stays on.   Esc closes this menu.", _small, _message is null ? Dim : Color.FromArgb(255, 255, 190, 90),
             new RectangleF(_switch.X + _row * 0.2f, _switch.Bottom, _switch.Width - _row * 0.4f, _row * 0.8f));
         return picture;
+    }
+
+    /// <summary>Points back, in front of a row.</summary>
+    private void Arrow(Graphics g, RectangleF row, Color color)
+    {
+        float s = _row * 0.17f, x = row.X + _row * 0.45f, y = row.Y + _row / 2;
+        using var pen = new Pen(color, Math.Max(1.5f, _row * 0.07f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        g.DrawLines(pen, [new PointF(x + s * 0.5f, y - s), new PointF(x - s * 0.5f, y), new PointF(x + s * 0.5f, y + s)]);
+    }
+
+    private void FolderIcon(Graphics g, RectangleF row, Color color)
+    {
+        float w = _row * 0.52f, h = _row * 0.36f, x = row.X + _row * 0.2f, y = row.Y + (_row - h) / 2 + _row * 0.03f;
+        Box(g, new RectangleF(x, y - _row * 0.08f, w * 0.45f, h * 0.6f), color, _row * 0.05f);
+        Box(g, new RectangleF(x, y, w, h), color, _row * 0.05f);
     }
 
     private static void Box(Graphics g, RectangleF place, Color color, float radius)

@@ -113,6 +113,14 @@ internal sealed class AppSettings
     /// <summary>How fast it moves and how large the sound waves are, in percent.</summary>
     public int FullscreenStrength { get; set; } = 75;
 
+    /// <summary>How many seconds to hold the mouse button down on the visualizer to open it.</summary>
+    public int FullscreenHoldSeconds { get; set; } = 5;
+
+    public const int ShortestHold = 1, LongestHold = 10;
+
+    [JsonIgnore]
+    public int HoldSeconds => Math.Clamp(FullscreenHoldSeconds, ShortestHold, LongestHold);
+
     /// <summary>Frequency bands the current mode needs; the bar count setting is for the two bar modes.</summary>
     [JsonIgnore]
     public int Bands => VisualizerMode switch

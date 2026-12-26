@@ -6,10 +6,16 @@ namespace TaskbarEQ.Fullscreen;
 /// <param name="Id">Its name for the ones that come with the app, its place in the presets folder for the others.</param>
 internal sealed record Preset(string Id, Func<byte[]> Read, bool IsBuiltIn = false)
 {
-    public string Name { get; } = IsBuiltIn ? Id : Path.GetFileNameWithoutExtension(Id);
+    /// <summary>The folder that the menu shows the ones that come with the app in.</summary>
+    public const string BuiltInFolder = "Default";
 
-    /// <summary>Where it comes from, to tell presets with the same name apart.</summary>
-    public string Folder { get; } = IsBuiltIn ? "Built in" : Path.GetFileName(Path.GetDirectoryName(Id)) ?? "";
+    public string Name { get; } = IsBuiltIn ? Id : System.IO.Path.GetFileNameWithoutExtension(Id);
+
+    /// <summary>The folder it is in, as a path inside the presets folder; "" if it is in none.</summary>
+    public string Folder { get; } = IsBuiltIn ? BuiltInFolder : System.IO.Path.GetDirectoryName(Id) ?? "";
+
+    /// <summary>What a search looks at: the folder and the name.</summary>
+    public string Path { get; } = IsBuiltIn ? System.IO.Path.Combine(BuiltInFolder, Id) : Id;
 }
 
 /// <summary>The presets to play: the ones that come with the app, and the user's own in <see cref="DefaultFolder"/>.</summary>
