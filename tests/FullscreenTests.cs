@@ -246,34 +246,97 @@ public sealed class FullscreenTests : IDisposable
         Assert.True(Frame(scale) < 0.025f, $"Still {Frame(scale) * 1000:0} ms at {scale:0.00}");
     }
 
-    private static PresetMenuList MenuList(int own)
+    /// <summary>Folders are written with / here.</summary>
+    private static PresetMenuList MenuList(params string[] own)
     {
         var list = new PresetMenuList(5);
-        list.SetPresets(Presets(own, "Pack/Own ").Append(new Preset("Zebra", () => [], IsBuiltIn: true)));
+        list.SetPresets(own.Select(o => new Preset(o.Replace('/', Path.DirectorySeparatorChar) + ".milk", () => []))
+            .Append(new Preset("Zebra", () => [], IsBuiltIn: true)));
         return list;
     }
 
-    [Fact]
-    public void The_menu_lists_built_in_presets_first_and_searches_names_and_folders()
+    private static string[] Names(PresetMenuList list) => list.Shown.Select(r => r.Name.Replace(Path.DirectorySeparatorChar, '/')).ToArray();
+
+    private static void Type(PresetMenuList list, string text)
     {
-        var list = MenuList(20);
-        Assert.Equal("Zebra", list.Current!.Id);
-        Assert.Equal(21, list.Shown.Count);
-        foreach (char c in "7 pack") list.Type(c);
-        Assert.Equal(["Pack/Own 17", "Pack/Own 7"], list.Shown.Select(p => p.Id));
-        Assert.Equal("Own 17", list.Current!.Name);
-        Assert.Equal("Pack", list.Current.Folder);
-        foreach (char c in "zz") list.Type(c);
+        foreach (char c in text) list.Type(c);
+    }
+
+    [Fact]
+    public void The_menu_shows_the_folders_and_the_built_in_presets_in_one_called_default()
+    {
+        var list = MenuList("loose", "Pack/b", "Pack/A", "Pack/Inner/c", "Packed/d", "a/e");
+        Assert.Equal(["Default", "a", "Pack", "Packed", "loose"], Names(list));
+        Assert.Equal(["1", "1", "3", "1", ""], list.Shown.Select(r => r.Note));
+        Assert.Equal(7, list.Count);
+
+        Assert.True(list.Open());
+        Assert.Equal(["Default", "Zebra"], Names(list));
+        Assert.Equal("Zebra", list.Current!.Preset!.Id); // not the way back
+        Assert.False(list.Open()); // it is no folder
+        Assert.True(list.GoUp());
+        Assert.False(list.GoUp());
+
+        list.Move(2);
+        list.Open();
+        Assert.Equal(["Pack", "Inner", "A", "b"], Names(list));
+        Assert.Equal(3, list.Count);
+        list.Open();
+        Assert.Equal(["Pack/Inner", "c"], Names(list));
+        list.Move(-1);
+        Assert.True(list.Open()); // the way back
+        Assert.Equal("Inner", list.Current!.Name);
+        list.GoUp();
+        Assert.Equal("Pack", list.Current!.Name);
+    }
+
+    [Fact]
+    public void A_folder_of_the_user_called_default_is_the_same_one()
+    {
+        var list = MenuList("default/mine");
+        Assert.Equal("2", Assert.Single(list.Shown).Note);
+        list.Open();
+        Assert.Equal(["mine", "Zebra"], Names(list)[1..]);
+    }
+
+    [Fact]
+    public void The_menu_searches_names_and_folders_in_all_folders()
+    {
+        var list = MenuList("Pack/Own 7", "Pack/Own 17", "Pack/Own 8", "Other/Own 7");
+        Type(list, "7 pack");
+        Assert.Equal(["Own 17", "Own 7"], Names(list));
+        Assert.Equal("Pack", list.Current!.Note);
+        Assert.Equal(2, list.Count);
+        Type(list, "zz");
         Assert.Null(list.Current);
         list.Move(1); // nothing there, and nothing goes wrong
+        Assert.False(list.Open());
         list.Erase(all: true);
-        Assert.Equal(21, list.Shown.Count);
+        Assert.Equal(["Default", "Other", "Pack"], Names(list));
+
+        Type(list, "default");
+        Assert.Equal(["Zebra"], Names(list));
+        list.Erase(all: true); // goes to where the found one is
+        Assert.Equal(("Default", "Zebra"), (list.Folder, list.Current!.Name));
+    }
+
+    [Fact]
+    public void The_menu_goes_to_the_preset_that_is_on()
+    {
+        var list = MenuList("Pack/Inner/c", "Pack/Inner/d", "Pack/e");
+        string id = Path.Combine("Pack", "Inner", "d.milk");
+        Assert.Equal([false, true], list.Shown.Select(r => list.IsPlayingInside(r, id)));
+        list.GoTo(id);
+        Assert.Equal(["Pack/Inner", "c", "d"], Names(list));
+        Assert.Equal("d", list.Current!.Name);
+        list.SetPresets([new Preset(Path.Combine("Pack", "e.milk"), () => [])]); // the inner folder is gone
+        Assert.Equal(["Pack", "e"], Names(list));
     }
 
     [Fact]
     public void The_selection_stays_in_view_and_survives_a_longer_list()
     {
-        var list = MenuList(20);
+        var list = MenuList(Enumerable.Range(0, 20).Select(i => $"Own {i}").ToArray());
         list.Move(int.MaxValue);
         Assert.Equal((20, 16), (list.Selected, list.Top));
         list.Move(-1);
@@ -283,9 +346,9 @@ public sealed class FullscreenTests : IDisposable
         list.ScrollTo(99);
         Assert.Equal((0, 16), (list.Selected, list.Top));
         list.SelectRow(4);
-        string selected = list.Current!.Id;
-        list.SetPresets(Presets(500, "Pack/Own "));
-        Assert.Equal(selected, list.Current!.Id);
+        string selected = list.Current!.Preset!.Id;
+        list.SetPresets(Enumerable.Range(0, 500).Select(i => new Preset($"Own {i}.milk", () => [])));
+        Assert.Equal(selected, list.Current!.Preset!.Id);
         Assert.InRange(list.Selected - list.Top, 0, 4);
     }
 

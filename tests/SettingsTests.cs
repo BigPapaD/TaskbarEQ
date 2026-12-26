@@ -32,6 +32,13 @@ public sealed class SettingsTests : IDisposable
         Assert.Equal(75, settings.FullscreenStrength);
     }
 
+    [Theory]
+    [InlineData("{}", 5)]
+    [InlineData("""{ "FullscreenHoldSeconds": 2 }""", 2)]
+    [InlineData("""{ "FullscreenHoldSeconds": 0 }""", AppSettings.ShortestHold)]
+    [InlineData("""{ "FullscreenHoldSeconds": 999 }""", AppSettings.LongestHold)]
+    public void The_hold_time_stays_within_reason(string json, int seconds) => Assert.Equal(seconds, LoadFrom(json).HoldSeconds);
+
     [Fact]
     public void Everything_comes_back_after_saving()
     {
