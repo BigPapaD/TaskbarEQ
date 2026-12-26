@@ -2,7 +2,7 @@
 
 Media controls that live **inside the Windows taskbar**, with no popup window:
 
-!(docs/taskbareq-high.gif)
+![](docs/taskbareq-high.gif)
 
 > [!WARNING]
 > **Photosensitive epilepsy:** the [fullscreen visualizer](#fullscreen-visualizer) can show flashing lights and fast patterns,
