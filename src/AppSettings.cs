@@ -129,8 +129,22 @@ internal sealed class AppSettings
     [JsonIgnore]
     public bool UsesPeaks => UsesBarCount || VisualizerMode == VisualizerMode.StereoMeter;
 
-    /// <summary>Device name of the monitor whose taskbar hosts the player (e.g. \\.\DISPLAY2); null = main taskbar.</summary>
+    // ---- displays: device names such as \\.\DISPLAY2, or DisplayPlan.Main
+    /// <summary>The displays whose taskbars show the player; never empty.</summary>
+    public List<string> Displays { get; set; } = [];
+
+    /// <summary>Where the player goes while something fullscreen covers it; null = it stays.</summary>
+    public string? MoveInFullscreen { get; set; }
+
+    /// <summary>The only display with the player, as stored up to version 1.18. Only read, to fill <see cref="Displays"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Monitor { get; set; }
+
+    /// <summary>Shows the player on this display too, or no longer. The last one stays.</summary>
+    public void SwitchDisplay(string display)
+    {
+        if (Displays.RemoveAll(d => DisplayPlan.Same(d, display)) == 0 || Displays.Count == 0) Displays.Add(display);
+    }
 
     /// <param name="file">Where they are kept; the tests use a file of their own.</param>
     public static AppSettings Load(string? file = null)
@@ -138,6 +152,9 @@ internal sealed class AppSettings
         file ??= DefaultPath;
         var settings = Read(file) ?? Read(BackupOf(file)) ?? new AppSettings();
         settings._file = file;
+        settings.Displays = (settings.Displays ?? []).Where(d => !string.IsNullOrEmpty(d)).ToList();
+        if (settings.Displays.Count == 0) settings.Displays.Add(settings.Monitor ?? DisplayPlan.Main);
+        settings.Monitor = null;
         settings.EnsureSomethingVisible();
         return settings;
     }

@@ -16,6 +16,7 @@
   <ItemGroup>
     <Compile Include="..\src\AppSettings.cs" LinkBase="src" />
     <Compile Include="..\src\Autostart.cs" LinkBase="src" />
+    <Compile Include="..\src\DisplayPlan.cs" LinkBase="src" />
     <Compile Include="..\src\SessionChoice.cs" LinkBase="src" />
     <Compile Include="..\src\SpectrumAnalyzer.cs" LinkBase="src" />
     <Compile Include="..\src\Native\AppNames.cs" LinkBase="src" />

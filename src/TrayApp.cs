@@ -5,7 +5,7 @@ using TaskbarEQ.Fullscreen;
 
 namespace TaskbarEQ;
 
-/// <summary>Windowless application: owns the taskbar widget, the media controller, the analyzer and the menu.</summary>
+/// <summary>Windowless application: owns the player in the taskbars, the media controller, the analyzer and the menu.</summary>
 internal sealed class TrayApp : ApplicationContext
 {
     private const float WheelVolumeStep = 0.02f;
@@ -16,7 +16,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly Control _invoker = new();
     private readonly MediaController _media;
     private readonly SpectrumAnalyzer _spectrum = new();
-    private readonly TaskbarWidget _widget;
+    private readonly TaskbarWidgets _widget;
     private readonly FullscreenShow _fullscreen = new();
     private bool _warning; // about flashing lights, on the screen now
     private readonly MessageWindow _messages = new();
@@ -48,7 +48,7 @@ internal sealed class TrayApp : ApplicationContext
         _media.SetPreferredApp(_settings.PreferredSource);
         _spectrum.Device = _settings.AudioDevice;
 
-        _widget = new TaskbarWidget(_media, _settings, _spectrum);
+        _widget = new TaskbarWidgets(_media, _settings, _spectrum);
         _widget.PartClicked += OnPartClicked;
         _widget.ContextMenuRequested += p => _menu.Show(p, ToolStripDropDownDirection.AboveRight);
         _widget.WheelScrolled += OnWheel;
@@ -74,7 +74,7 @@ internal sealed class TrayApp : ApplicationContext
             if (e.Button == MouseButtons.Left) Wake();
         };
 
-        // Explorer restarted: our child window died with the old taskbar.
+        // Explorer restarted: our child windows died with the old taskbars.
         _messages.TaskbarCreated += () => _widget.Attach();
         _messages.ShowMenuRequested += () =>
         {
@@ -479,7 +479,7 @@ internal sealed class TrayApp : ApplicationContext
         _settings.Save();
         if (_media.PreferredAppId != _settings.PreferredSource) _media.SetPreferredApp(_settings.PreferredSource);
         _spectrum.Device = _settings.AudioDevice;
-        _widget.Attach(); // moves to another display if that was chosen
+        _widget.Attach(); // moves to other displays if those were chosen
         UpdateIdle();
         UpdateListening();
         if (_settings.ShowVisualizer) _spectrum.Update(_settings.VisualizerMode, _settings.Bands, 0); // a new mode or bar count shows at once

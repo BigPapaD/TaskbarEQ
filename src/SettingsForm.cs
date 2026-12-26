@@ -8,7 +8,7 @@ namespace TaskbarEQ;
 /// <summary>All settings in one window, with a preview at the top. Every change applies and is saved at once.</summary>
 internal sealed class SettingsForm : Form
 {
-    private const int WindowWidth = 740, WindowHeight = 596; // sizes in this file are for 100% scaling
+    private const int WindowWidth = 740, WindowHeight = 636; // sizes in this file are for 100% scaling
     private const int Margins = 20, NavWidth = 170, RowHeight = 54, RowGap = 4;
 
     /// <summary>The ones that came with MilkDrop.</summary>
@@ -338,7 +338,10 @@ internal sealed class SettingsForm : Form
             v => _settings.PauseInFullscreen = v);
         Pick(page, "Position", null, () => _settings.Placement, v => _settings.Placement = v,
             [(WidgetPlacement.Auto, "Automatic"), (WidgetPlacement.Left, "Left side"), (WidgetPlacement.Right, "Right side")]);
-        AddChoice(Card(page, "Display", "Others need a taskbar on every display", RowHeight), "Display", DisplayChoices);
+        AddChoice(Card(page, "Displays", "Tick every display that should show the player", RowHeight + 44), "Displays", DisplayChoices,
+            below: true, several: true);
+        AddChoice(Card(page, "Move when an app is fullscreen", "Until it closes or leaves fullscreen", RowHeight), "Move when an app is fullscreen",
+            MoveChoices);
         Toggle(page, "Start with Windows", null, () => Autostart.IsEnabled, Autostart.Set);
     }
 
@@ -429,8 +432,44 @@ internal sealed class SettingsForm : Form
         static bool Same(string a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
     }
 
-    private List<Choice> DisplayChoices() => TaskbarWidget.Displays(_settings)
-        .Select(d => new Choice(d.Name, d.Selected, () => Change(() => _settings.Monitor = d.Device))).ToList();
+    private List<Choice> DisplayChoices() => TaskbarChoices(
+        name => _settings.Displays.Any(d => DisplayPlan.Same(d, name)),
+        name => Change(() => _settings.SwitchDisplay(name)),
+        _settings.Displays);
+
+    private List<Choice> MoveChoices()
+    {
+        string? chosen = _settings.MoveInFullscreen;
+        var choices = new List<Choice> { new("Don't move", chosen is null, () => Change(() => _settings.MoveInFullscreen = null)) };
+        choices.AddRange(TaskbarChoices(
+            name => DisplayPlan.Same(name, chosen),
+            name => Change(() => _settings.MoveInFullscreen = name),
+            chosen is null ? [] : [chosen]));
+        return choices;
+    }
+
+    /// <summary>Every display that has a taskbar, and the chosen ones without.</summary>
+    private static List<Choice> TaskbarChoices(Func<string, bool> selected, Action<string> select, IEnumerable<string> chosen)
+    {
+        var screens = Screen.AllScreens.OrderBy(s => s.Bounds.Left).ToList();
+        var taskbars = TaskbarWidget.FindTaskbars().Select(b => b.Screen.DeviceName).ToList();
+        var choices = new List<Choice>();
+        bool missing = false;
+        foreach (var screen in screens)
+        {
+            string name = screen.Primary ? DisplayPlan.Main : screen.DeviceName, text = TaskbarWidget.DisplayName(screen);
+            bool hasTaskbar = screen.Primary || taskbars.Contains(screen.DeviceName), isSelected = selected(name);
+            missing |= !hasTaskbar;
+            choices.Add(new(hasTaskbar ? text : $"{text}, no taskbar", isSelected, hasTaskbar || isSelected ? () => select(name) : null));
+        }
+        // A chosen display stays listed while it is off, or while it is the main one under its own name.
+        choices.AddRange(chosen.Where(d => d != DisplayPlan.Main && !screens.Any(s => !s.Primary && DisplayPlan.Same(s.DeviceName, d)))
+            .Select(d => new Choice(screens.Any(s => DisplayPlan.Same(s.DeviceName, d))
+                ? $"Display {TaskbarWidget.DisplayNumber(d)} (now the main one)"
+                : $"Display {TaskbarWidget.DisplayNumber(d)} (not connected)", true, () => select(d))).ToList());
+        if (missing) choices.Add(new("Turn on the other taskbars in Windows...", false, () => Open("ms-settings:taskbar")));
+        return choices;
+    }
 
     // ---------------------------------------------------------------- cards
 
@@ -480,9 +519,10 @@ internal sealed class SettingsForm : Form
     }
 
     /// <param name="below">Below the text and as wide as the card, for long names.</param>
-    private ChoiceButton AddChoice(SettingCard card, string name, Func<IReadOnlyList<Choice>> choices, bool below = false)
+    /// <param name="several">More than one can be chosen.</param>
+    private ChoiceButton AddChoice(SettingCard card, string name, Func<IReadOnlyList<Choice>> choices, bool below = false, bool several = false)
     {
-        var button = new ChoiceButton(_colors, choices)
+        var button = new ChoiceButton(_colors, choices, several)
         {
             AccessibleName = name,
             Bounds = below
