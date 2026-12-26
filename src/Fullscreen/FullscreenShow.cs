@@ -21,7 +21,7 @@ internal sealed class FullscreenShow : IDisposable
     private const float BlendSeconds = 2.5f, QuickBlendSeconds = 0.8f; // on its own, and at the press of a key
     private const int IgnoreClicksMs = 1000; // right after the one that opened it
     private const float MaxPixels = 2560 * 1440; // more only costs power, nothing here is that sharp
-    private const float SlowFrame = 1 / 40f, FastestFrame = 1 / 95f;
+    private const float FastestFrame = 1 / 95f;
 
     private Thread? _thread;
     private volatile bool _stop;
@@ -31,8 +31,8 @@ internal sealed class FullscreenShow : IDisposable
     public bool IsRunning => _thread is { IsAlive: true };
 
     /// <summary>Raised on the visualizer's own thread when it closes, with the preset that was on
-    /// and whether presets change automatically, which the menu can switch.</summary>
-    public event Action<string, bool>? Closed;
+    /// and whether presets change automatically if that was switched in the menu, otherwise null.</summary>
+    public event Action<string, bool?>? Closed;
 
     /// <summary>Gets the slow part of starting out of the way.</summary>
     public static void Prepare() => Task.Run(() =>
@@ -121,7 +121,7 @@ internal sealed class FullscreenShow : IDisposable
         search.Wait(300);
         var known = PresetLibrary.BuiltIn.AsEnumerable();
         bool searching = !search.IsCompletedSuccessfully;
-        playlist.Add(searching ? known : known.Concat(search.Result), options.First);
+        playlist.Add(searching ? known : known.Concat(search.Result), options.First, moreToCome: searching);
         ShowCurrent(projectM, playlist, 0);
 
         spectrum.Start();
@@ -163,7 +163,7 @@ internal sealed class FullscreenShow : IDisposable
             if (searching && search.IsCompleted)
             {
                 searching = false;
-                if (search.IsCompletedSuccessfully) playlist.Add(search.Result);
+                if (search.IsCompletedSuccessfully && playlist.Add(search.Result)) ShowCurrent(projectM, playlist, QuickBlendSeconds * options.Speed);
                 menu.PresetsChanged();
             }
             if (playlist.IsOver(dt))
@@ -221,7 +221,7 @@ internal sealed class FullscreenShow : IDisposable
             if (_stop) break;
             if (leave || outro > 0) outro += dt / OutroSeconds;
         }
-        if (!_stop && playlist.Current is Preset last) Closed?.Invoke(last.Id, playlist.Changes);
+        if (!_stop && playlist.Last is string last) Closed?.Invoke(last, playlist.Changes == options.Changes ? null : playlist.Changes);
     }
 
     private static OpenGlStage OpenStage(List<Screen> screens, List<StageWindow> windows, List<Bitmap> pictures)
@@ -232,7 +232,7 @@ internal sealed class FullscreenShow : IDisposable
             for (int i = 0; i < screens.Count; i++)
             {
                 var size = screens[i].Bounds.Size;
-                using var hint = DrawHint(size.Height);
+                using var hint = DrawHint(size);
                 var area = new RectangleF(0.5f - hint.Width / 2f / size.Width, 0.1f, hint.Width / (float)size.Width, hint.Height / (float)size.Height);
                 if (stage is null) stage = new OpenGlStage(windows[i].Handle, size, pictures[i], hint, area);
                 else stage.Add(windows[i].Handle, size, pictures[i], hint, area);
@@ -381,35 +381,6 @@ internal sealed class FullscreenShow : IDisposable
         }
     }
 
-    /// <summary>Lowers the resolution on slow graphics chips until the picture runs smoothly.</summary>
-    private sealed class Pace(float scale)
-    {
-        private const int Frames = 45;
-        private float _scale = scale;
-        private float _sum, _before;
-        private int _count = -30; // the start is always bumpy
-        private bool _done;
-
-        public float? Measure(float seconds)
-        {
-            if (_done || ++_count <= 0) return null;
-            _sum += seconds;
-            if (_count < Frames) return null;
-            float average = _sum / Frames;
-            _sum = 0;
-            _count = -5;
-            if (average < SlowFrame) return null;
-            // Fewer pixels didn't help last time, so they are not the problem (a 30 Hz monitor, for example).
-            if (_scale < 0.2f || _before > 0 && average > _before * 0.9f)
-            {
-                _done = true;
-                return null;
-            }
-            _before = average;
-            return _scale *= 0.7f;
-        }
-    }
-
     private static bool Tapped(int key) => (GetAsyncKeyState(key) & 1) != 0;
 
     /// <summary>Whether this window is hidden behind the visualizer. The desktop and the taskbars belong to no display in particular.</summary>
@@ -436,11 +407,12 @@ internal sealed class FullscreenShow : IDisposable
         return picture;
     }
 
-    private static Bitmap DrawHint(int screenHeight)
+    private static Bitmap DrawHint(Size screen)
     {
         const string text = "Esc to leave   \u2022   \u2190 \u2192 for another preset   \u2022   Right-click to choose one";
-        float size = screenHeight / 45f;
-        var picture = new Bitmap((int)(size * 38), (int)(size * 2.4f), PixelFormat.Format32bppPArgb);
+        const float widthInLetters = 38;
+        float size = Math.Min(screen.Height / 45f, screen.Width * 0.94f / widthInLetters); // the width counts on an upright display
+        var picture = new Bitmap((int)(size * widthInLetters), (int)(size * 2.4f), PixelFormat.Format32bppPArgb);
         using var g = Graphics.FromImage(picture);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAlias;

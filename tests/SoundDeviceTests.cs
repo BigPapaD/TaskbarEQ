@@ -21,6 +21,8 @@ public sealed class SoundDeviceTests : IDisposable
         FakePc.DefaultDevice = "a";
         FakePc.Unplugged.Clear();
         FakePc.SlownessMs = 0;
+        FakePc.PlayerThread = 0;
+        FakePc.PlayerUsedDevice = false;
     }
 
     public void Dispose() => _spectrum.Dispose();
@@ -57,6 +59,20 @@ public sealed class SoundDeviceTests : IDisposable
     public void A_slow_device_never_holds_up_the_player()
     {
         FakePc.SlownessMs = 400;
+        FakePc.PlayerThread = Environment.CurrentManagedThreadId;
+        // A busy test PC can stall for longer than this now and then, but waiting for the device would show every time.
+        for (int attempt = 1; attempt == 1 || _longestWait >= LongestWaitMs && attempt <= 3; attempt++)
+        {
+            _longestWait = 0;
+            UseSlowDevices();
+            Assert.False(FakePc.PlayerUsedDevice, "The player's thread used a sound device itself");
+        }
+        Assert.True(_longestWait < LongestWaitMs, $"The player waited {_longestWait:0} ms, three times in a row");
+    }
+
+    private void UseSlowDevices()
+    {
+        Do(() => _spectrum.Device = null);
         Do(() => AudioDevices.List());
         Do(_spectrum.Start);
         Until("hears the default device", () => HearsOne);
@@ -65,7 +81,6 @@ public sealed class SoundDeviceTests : IDisposable
         Until("hears the chosen device", () => HearsOne);
         Do(_spectrum.Stop);
         Until("lets go of the device", () => AllClosed);
-        Assert.True(_longestWait < LongestWaitMs, $"The player waited {_longestWait:0} ms");
     }
 
     [Fact]

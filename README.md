@@ -2,7 +2,7 @@
 
 Media controls that live **inside the Windows taskbar**, with no popup window:
 
-![](docs/taskbareq-high.gif)
+![TaskbarEQ in the Windows taskbar while a song plays](docs/taskbareq-high.gif)
 
 > [!WARNING]
 > **Photosensitive epilepsy:** the [fullscreen visualizer](#fullscreen-visualizer) can show flashing lights and fast patterns,
@@ -210,7 +210,7 @@ visualizer's picture.
 * `src/VisualizerPainter.cs` – draws the visualizer modes.
 * `src/TitleScroller.cs` – moves titles that don't fit. `src/CoverGlow.cs` – the glow around the album art.
 * `src/Fullscreen/` – the fullscreen visualizer. `HoldGesture.cs` is the long press and its bar, `StageWindow.cs` the window on each
-  display, `FullscreenShow.cs` the main loop, `PresetLibrary.cs` finds the presets and `PresetPlaylist.cs` picks the next one. `ProjectM.cs` calls projectM, which
+  display, `FullscreenShow.cs` the main loop, `PresetLibrary.cs` finds the presets and `PresetPlaylist.cs` picks the next one. `Pace.cs` lowers the resolution on slow graphics chips. `ProjectM.cs` calls projectM, which
   draws one picture, and `OpenGlStage.cs` shows it on every display. `PresetMenu.cs` is the menu for choosing a preset and
   `PresetMenuList.cs` its search and scrolling. `Presets` has the ones that are built in.
 * `native/` – the projectM library, and [how it was built](native/README.md). Your own build next to the exe is used instead.

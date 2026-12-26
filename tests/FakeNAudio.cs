@@ -65,8 +65,13 @@ namespace NAudio.CoreAudioApi
 
         public static readonly IReadOnlyDictionary<string, int> Rates = new Dictionary<string, int> { ["a"] = 48000, ["b"] = 192000, ["c"] = 8000 };
 
+        /// <summary>The thread that must never use a device, and whether it did.</summary>
+        public static volatile int PlayerThread;
+        public static volatile bool PlayerUsedDevice;
+
         public static void Wait()
         {
+            if (Environment.CurrentManagedThreadId == PlayerThread) PlayerUsedDevice = true;
             if (SlownessMs > 0) Thread.Sleep(SlownessMs);
         }
     }

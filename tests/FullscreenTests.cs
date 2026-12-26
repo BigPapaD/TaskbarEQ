@@ -177,6 +177,75 @@ public sealed class FullscreenTests : IDisposable
         Assert.True(playlist.IsChanging);
     }
 
+    /// <summary>A playlist without changes that begins while the user's own presets are still being looked for.</summary>
+    private static PresetPlaylist WaitingFor(string first)
+    {
+        var playlist = new PresetPlaylist(false, new Random(1));
+        playlist.Add(Presets(8), first, moreToCome: true);
+        return playlist;
+    }
+
+    [Fact]
+    public void Goes_on_with_the_last_preset_when_it_is_found_late()
+    {
+        var playlist = WaitingFor("found30");
+        Assert.Equal("found30", playlist.Last); // also if it closes before that
+        Assert.True(playlist.Add(Presets(100, "found")));
+        Assert.Equal("found30", playlist.Current!.Id);
+        Assert.Equal(108, playlist.All.Select(p => p.Id).Distinct().Count());
+        playlist.Step(1);
+        Assert.Equal(playlist.Current!.Id, playlist.Last);
+    }
+
+    [Fact]
+    public void A_late_find_does_not_replace_what_was_chosen_meanwhile()
+    {
+        foreach (var choose in new Action<PresetPlaylist>[] { p => p.Step(1), p => p.Pick(p.Current!.Id), p => p.Switch() })
+        {
+            var playlist = WaitingFor("found30");
+            choose(playlist);
+            string on = playlist.Current!.Id;
+            Assert.False(playlist.Add(Presets(100, "found")));
+            Assert.Equal(on, playlist.Current!.Id);
+            Assert.Equal(on, playlist.Last);
+        }
+    }
+
+    [Fact]
+    public void Forgets_the_last_preset_when_it_was_deleted()
+    {
+        var playlist = WaitingFor("deleted");
+        Assert.False(playlist.Add(Presets(100, "found")));
+        Assert.Equal(playlist.Current!.Id, playlist.Last);
+    }
+
+    /// <summary>Runs for a while and returns the scale it ends with.</summary>
+    /// <param name="frame">Seconds that a frame takes, by its number and the scale.</param>
+    private static float ScaleAfter(int frames, Func<int, float, float> frame)
+    {
+        var pace = new Pace(1);
+        float scale = 1;
+        for (int i = 0; i < frames; i++) scale = pace.Measure(frame(i, scale)) ?? scale;
+        return scale;
+    }
+
+    [Fact]
+    public void Slow_presets_to_load_do_not_lower_the_resolution() =>
+        Assert.Equal(1, ScaleAfter(5000, (i, _) => i % 300 == 200 ? 0.8f : 1 / 60f));
+
+    [Fact]
+    public void A_slow_monitor_keeps_the_full_resolution() => Assert.Equal(1, ScaleAfter(1000, (_, _) => 1 / 30f));
+
+    [Fact]
+    public void A_slow_graphics_chip_gets_fewer_pixels()
+    {
+        // 60 ms for all of them, shown at the next refresh of a 60 Hz monitor.
+        float Frame(float scale) => MathF.Ceiling(0.06f * scale * scale * 60) / 60;
+        float scale = ScaleAfter(1000, (_, s) => Frame(s));
+        Assert.InRange(scale, 0.2f, 0.75f);
+        Assert.True(Frame(scale) < 0.025f, $"Still {Frame(scale) * 1000:0} ms at {scale:0.00}");
+    }
+
     private static PresetMenuList MenuList(int own)
     {
         var list = new PresetMenuList(5);

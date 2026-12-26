@@ -46,11 +46,10 @@ internal sealed unsafe class OpenGlStage : IDisposable
             _areaAt = Uniform("area");
             _hintAreaAt = Uniform("hintArea");
             _amountsAt = Uniform("amounts");
-            Add(window, device, size, desktop, hint, hintArea);
-
             int rate = GetDeviceCaps(device, VREFRESH);
             if (rate < 24) rate = 60; // 0 and 1 mean "the usual"
             _interval = Math.Max(1, (int)MathF.Ceiling(rate / MaxFramesPerSecond));
+            Add(window, device, size, desktop, hint, hintArea);
         }
         catch
         {
