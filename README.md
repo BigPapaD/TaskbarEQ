@@ -21,7 +21,8 @@ Media controls that live **inside the Windows taskbar**, with no popup window:
 * **Color themes** for the visualizer: colours from the album art, six presets, or your own three colours.
 * **Can hide when nothing is playing**: after a minute (adjustable) the player fades out, and it returns when music starts. Off by default; switch
   it on in the right-click menu or the settings.
-* **Pauses in fullscreen**: while a game or video hides the taskbar, the player stops drawing and listening.
+* **[Several displays](#several-displays)**: show the player on as many taskbars as you like, and let it move to another display while an app is fullscreen.
+* **Pauses in fullscreen**: while a game or video hides the taskbar, the player there stops drawing. It stops listening when it is hidden everywhere.
 * Mouse wheel over the track name changes the volume of the app that plays the music; over the rest of the player, the system volume.
 
 ## Requirements
@@ -83,12 +84,24 @@ Scrolling on the track name moves the app's level in Windows' volume mixer by 5%
 stays where it is.
 
 **Settings** in the right-click menu opens a window with everything: which parts and buttons to show, visualizer options, colours
-and glow, the sound device to listen to, hiding, position, display and start with Windows. Changes apply at once, and the preview at the top shows them.
+and glow, the sound device to listen to, hiding, position, displays and start with Windows. Changes apply at once, and the preview at the top shows them.
 
 While the player is hidden because nothing is playing, its icon sits near the clock (Windows may put it behind the ^ arrow). Click it to
 show the player, or right-click it for the menu. "Playing" means what Windows' media controls report; a paused song counts as not playing.
 
 Settings are saved in `%AppData%\TaskbarEQ\settings.json` (with the previous version beside it, in case the file gets damaged); a small log is in `%LocalAppData%\TaskbarEQ\log.txt`.
+
+## Several displays
+
+Under Settings → Behavior:
+
+* **Displays**: tick every display that should show the player. They all show the same, and all of them work.
+* **Move when an app is fullscreen**: pick a display. When a game, video or other app has filled a display with the player for about a second,
+  the player shows up on the display you picked. It goes back when the app closes or leaves fullscreen.
+
+The player lives in the taskbar, so a display needs one. In Windows: Settings → Personalization → Taskbar → Taskbar behaviors →
+Show my taskbar on all displays. The lists have a shortcut to it if a taskbar is missing. If none of the ticked displays is connected, the player
+is on the main one until they are back.
 
 ## Fullscreen visualizer
 
@@ -176,7 +189,7 @@ The exe is attached to the run as an artifact.
 dotnet test tests
 ```
 
-They check the settings file, starting with Windows, the choice between media apps, which preset and display the fullscreen visualizer picks, app names, and that a slow
+They check the settings file, starting with Windows, the choice between media apps, which displays show the player, which preset and display the fullscreen visualizer picks, app names, and that a slow
 sound device never holds up the taskbar. They take about 20 seconds, need no sound device or media app, and leave
 your own settings alone. They also run on Linux. The first run downloads the test tools (xUnit) from nuget.org.
 
@@ -185,9 +198,10 @@ visualizer's picture.
 
 ### How it works
 
-* `src/TaskbarWidget.cs` – a layered child window parented to `Shell_TrayWnd`, drawn with per-pixel alpha so it blends
+* `src/TaskbarWidget.cs` – a layered child window parented to `Shell_TrayWnd` (`Shell_SecondaryTrayWnd` on other displays), drawn with per-pixel alpha so it blends
   into the taskbar. `src/TaskbarProbe.cs` uses UI Automation to find free room between the taskbar icons; it looks
   when windows open, close or switch, and otherwise every 5 seconds.
+* `src/TaskbarWidgets.cs` – the player on every display that should show it. `src/DisplayPlan.cs` decides which those are.
 * `src/PlayerView.cs` – where everything in the player goes and how it is drawn; also used by the preview in
   `src/SettingsForm.cs` (`src/PlayerPreview.cs`). `src/SettingsControls.cs` has that window's switches and lists.
 * `src/ColorThemes.cs` – the color themes, and picking colours out of the album art.

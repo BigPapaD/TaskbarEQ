@@ -53,6 +53,37 @@ public sealed class SettingsTests : IDisposable
         Assert.Equal("Spotify.exe", again.PreferredSource);
     }
 
+    [Theory]
+    [InlineData("{}", DisplayPlan.Main)]
+    [InlineData("""{ "Monitor": null }""", DisplayPlan.Main)]
+    [InlineData("""{ "Monitor": "Display2" }""", "Display2")]
+    [InlineData("""{ "Displays": null }""", DisplayPlan.Main)]
+    [InlineData("""{ "Displays": [null, "Display3"], "Monitor": "Display2" }""", "Display3")]
+    public void The_display_of_older_versions_is_kept(string json, string display)
+    {
+        var settings = LoadFrom(json);
+        Assert.Equal([display], settings.Displays);
+        settings.Save();
+        Assert.DoesNotContain("\"Monitor\"", File.ReadAllText(SettingsFile));
+        Assert.Equal([display], AppSettings.Load(SettingsFile).Displays);
+    }
+
+    [Fact]
+    public void Displays_can_be_added_and_removed_but_one_always_stays()
+    {
+        var settings = AppSettings.Load(SettingsFile);
+        settings.SwitchDisplay("Display2");
+        settings.MoveInFullscreen = "Display3";
+        settings.Save();
+        settings = AppSettings.Load(SettingsFile);
+        Assert.Equal([DisplayPlan.Main, "Display2"], settings.Displays);
+        Assert.Equal("Display3", settings.MoveInFullscreen);
+
+        settings.SwitchDisplay(DisplayPlan.Main);
+        settings.SwitchDisplay("display2");
+        Assert.Single(settings.Displays);
+    }
+
     [Fact]
     public void Bad_values_reset_only_themselves()
     {

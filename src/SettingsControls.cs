@@ -96,18 +96,21 @@ internal sealed class ActionButton : Button
     }
 }
 
-/// <summary>Shows the current choice; a click lists all of them.</summary>
+/// <summary>Shows the current choice, or several; a click lists all of them.</summary>
 internal sealed class ChoiceButton : Button
 {
     private readonly UiColors _colors;
     private readonly Func<IReadOnlyList<Choice>> _choices;
+    private readonly bool _several;
     private ContextMenuStrip? _list;
     private long _closedAt;
 
-    public ChoiceButton(UiColors colors, Func<IReadOnlyList<Choice>> choices)
+    /// <param name="several">More than one can be chosen, so the list stays open after a click.</param>
+    public ChoiceButton(UiColors colors, Func<IReadOnlyList<Choice>> choices, bool several = false)
     {
         _colors = colors;
         _choices = choices;
+        _several = several;
         Cursor = Cursors.Hand;
         AccessibleRole = AccessibleRole.ComboBox;
         UpdateText();
@@ -115,7 +118,8 @@ internal sealed class ChoiceButton : Button
 
     public void UpdateText()
     {
-        Text = _choices().FirstOrDefault(c => c.Selected)?.Text ?? "";
+        var selected = _choices().Where(c => c.Selected).Select(c => c.Text);
+        Text = _several ? string.Join(", ", selected) : selected.FirstOrDefault() ?? "";
         Invalidate();
     }
 
@@ -137,11 +141,27 @@ internal sealed class ChoiceButton : Button
         {
             // "&" would underline the next letter.
             var item = new ToolStripMenuItem(choice.Text.Replace("&", "&&")) { Checked = choice.Selected, ForeColor = _colors.Text, Enabled = choice.Select is not null };
-            item.Click += (_, _) => choice.Select?.Invoke();
+            item.Click += (_, _) =>
+            {
+                choice.Select?.Invoke();
+                if (_several) UpdateChecks();
+            };
+            item.Tag = choice.Text;
             _list.Items.Add(item);
+        }
+        if (_several)
+        {
+            _list.Closing += (_, args) => args.Cancel = args.CloseReason == ToolStripDropDownCloseReason.ItemClicked;
         }
         _list.Closed += (_, _) => _closedAt = Environment.TickCount64;
         _list.Show(this, new Point(0, Height));
+    }
+
+    /// <summary>Ticks what is chosen now in the open list.</summary>
+    private void UpdateChecks()
+    {
+        var selected = _choices().Where(c => c.Selected).Select(c => c.Text).ToHashSet();
+        foreach (var item in _list!.Items.OfType<ToolStripMenuItem>()) item.Checked = selected.Contains((string)item.Tag!);
     }
 
     protected override void OnPaint(PaintEventArgs e)

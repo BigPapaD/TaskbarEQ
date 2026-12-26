@@ -13,7 +13,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <RootNamespace>TaskbarEQ</RootNamespace>
     <AssemblyName>TaskbarEQ</AssemblyName>
-    <Version>1.18.0</Version>
+    <Version>1.19.0</Version>
     <Description>Media controls and a spectrum analyzer inside the Windows taskbar</Description>
     <ApplicationIcon>src\TaskbarEQ.ico</ApplicationIcon>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

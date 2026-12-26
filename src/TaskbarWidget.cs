@@ -29,6 +29,7 @@ internal sealed class TaskbarWidget : NativeWindow, IDisposable
     private const float FadeOutMs = 700;
     private const float FadeInMs = 200;
     private const int NoticeMs = 1500;
+    private const int HiddenMs = 900; // a screenshot tool or a window that opens can cover a display for a moment
 
     private readonly MediaController _media;
     private readonly AppSettings _settings;
@@ -51,17 +52,19 @@ internal sealed class TaskbarWidget : NativeWindow, IDisposable
     private Size _layoutTraySize;
     private long _probeUntil;
     private long _nextProbe;
-    private readonly WinEventProc _onWinEvent; // must stay referenced while hooked
-    private readonly IntPtr[] _hooks;
     private bool? _autoUsesLeft;
     private bool _trackingMouse;
     private long _noticeUntil;
+    private long? _hiddenSince; // something fullscreen covers the player
 
     private Bitmap? _frame; // reused: the analyzer redraws ~30 times a second
     private bool _light = Glyphs.IsLightTaskbar();
 
-    public TaskbarWidget(MediaController media, AppSettings settings, SpectrumAnalyzer spectrum)
+    /// <param name="idle">Whether it starts out hidden, see <see cref="Idle"/>.</param>
+    public TaskbarWidget(MediaController media, AppSettings settings, SpectrumAnalyzer spectrum, bool idle)
     {
+        _idle = idle;
+        _opacity = idle ? 0 : 1;
         _media = media;
         _settings = settings;
         _spectrum = spectrum;
@@ -80,22 +83,10 @@ internal sealed class TaskbarWidget : NativeWindow, IDisposable
             ReleaseCapture();
             HoldCompleted?.Invoke();
         };
-
-        // Taskbar icons come and go with windows, so look at the taskbar right after those events.
-        _onWinEvent = OnWinEvent;
-        _hooks =
-        [
-            SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _onWinEvent, 0, 0),
-            SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, IntPtr.Zero, _onWinEvent, 0, 0),
-        ];
     }
 
-    private void OnWinEvent(IntPtr hook, uint eventId, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
-    {
-        if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) return; // windows only, not their contents
-        if (eventId != EVENT_SYSTEM_FOREGROUND && GetAncestor(hwnd, GA_PARENT) != GetDesktopWindow()) return;
-        _probeUntil = Environment.TickCount64 + ProbeAfterEventMs;
-    }
+    /// <summary>Icons may be about to come or go: looks at the taskbar more often for a moment.</summary>
+    public void ProbeSoon() => _probeUntil = Environment.TickCount64 + ProbeAfterEventMs;
 
     public event Action<WidgetPart>? PartClicked;
     public event Action<Point>? ContextMenuRequested;
@@ -183,6 +174,9 @@ internal sealed class TaskbarWidget : NativeWindow, IDisposable
     /// <summary>True while something fullscreen hides the taskbar (and the setting to pause then is on).</summary>
     public bool Covered { get; private set; }
 
+    /// <summary>True when something fullscreen has been hiding the taskbar for a moment, whatever that setting says.</summary>
+    public bool HiddenByFullscreen => _hiddenSince is long since && Environment.TickCount64 - since >= HiddenMs;
+
     /// <summary>True when a long title is moving or about to.</summary>
     public bool TitleScrolling => IsAttached && !Covered && !Idle && _view.TitleScrolling(_media.IsPlaying);
 
@@ -194,11 +188,8 @@ internal sealed class TaskbarWidget : NativeWindow, IDisposable
     public bool IsAttached => Handle != IntPtr.Zero && IsWindow(Handle) && _tray != IntPtr.Zero && IsWindow(_tray);
 
     /// <summary>Creates (or re-creates after an Explorer restart) the child window inside the taskbar.</summary>
-    public bool Attach()
+    public bool Attach(IntPtr tray)
     {
-        IntPtr tray = FindTray();
-        if (tray == IntPtr.Zero) return false;
-
         if (Handle != IntPtr.Zero)
         {
             if (IsWindow(Handle) && tray == _tray) return true;
@@ -209,6 +200,7 @@ internal sealed class TaskbarWidget : NativeWindow, IDisposable
         _bounds = Rectangle.Empty;
         ForgetMouse(); // the old window can no longer tell when the mouse leaves it
         ForgetLayout();
+        _hiddenSince = null;
         _autoUsesLeft = null;
         try
         {
@@ -264,51 +256,28 @@ internal sealed class TaskbarWidget : NativeWindow, IDisposable
         return bars;
     }
 
-    /// <summary>The displays the player can go to. The device is what the setting stores: null for the main display.</summary>
-    public static IEnumerable<(string Name, string? Device, bool Selected)> Displays(AppSettings settings) =>
-        FindTaskbars().Select(b => b.Screen).OrderBy(s => s.Bounds.Left).Select(s =>
-        {
-            bool selected = settings.Monitor is string device
-                ? string.Equals(device, s.DeviceName, StringComparison.OrdinalIgnoreCase)
-                : s.Primary;
-            return (DisplayName(s), s.Primary ? null : s.DeviceName, selected);
-        });
+    /// <summary>The 2 of \\.\DISPLAY2.</summary>
+    public static string DisplayNumber(string device) => new(device.Where(char.IsDigit).ToArray());
 
     public static string DisplayName(Screen s)
     {
-        string number = new(s.DeviceName.Where(char.IsDigit).ToArray());
+        string number = DisplayNumber(s.DeviceName);
         return s.Primary ? $"Main display ({number})" : $"Display {number} ({s.Bounds.Width}\u00D7{s.Bounds.Height})";
     }
 
-    private IntPtr FindTray()
-    {
-        var bars = FindTaskbars();
-        if (bars.Count == 0) return IntPtr.Zero;
-        if (_settings.Monitor is string device)
-        {
-            foreach (var (tray, screen) in bars)
-            {
-                if (string.Equals(screen.DeviceName, device, StringComparison.OrdinalIgnoreCase)) return tray;
-            }
-        }
-        return bars[0].Tray;
-    }
-
-    /// <summary>Called twice a second: keeps the widget attached, positioned and its progress line current.</summary>
+    /// <summary>Called twice a second: keeps the widget positioned and its progress line current.</summary>
     public void Tick(bool animating)
     {
-        if (!IsAttached || FindTray() != _tray)
-        {
-            Attach();
-            return;
-        }
+        if (!IsAttached) return;
         if (_view.Notice is not null && Environment.TickCount64 >= _noticeUntil)
         {
             _view.Notice = null;
             Render();
         }
         bool wasCovered = Covered;
-        Covered = _settings.PauseInFullscreen && IsHiddenByFullscreen();
+        bool hidden = IsHiddenByFullscreen();
+        _hiddenSince = hidden ? _hiddenSince ?? Environment.TickCount64 : null;
+        Covered = _settings.PauseInFullscreen && hidden;
         if (Covered) return;
         if (wasCovered)
         {
@@ -688,7 +657,7 @@ internal sealed class TaskbarWidget : NativeWindow, IDisposable
 
     public void Dispose()
     {
-        foreach (var hook in _hooks) UnhookWinEvent(hook);
+        _tray = IntPtr.Zero; // a look at the taskbar may still be under way
         _frame?.Dispose();
         _fadeTimer.Dispose();
         _view.Dispose();
