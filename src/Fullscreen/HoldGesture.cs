@@ -13,13 +13,13 @@ internal readonly record struct HoldWarning(float Shown, float Progress);
 /// </summary>
 internal sealed class HoldGesture : IDisposable
 {
-    private const int QuietMs = 2200; // nothing visible happens: it may still be an ordinary click
-    private const int AppearMs = 800; // so that the bar starts after three seconds
-    private const int BarMs = 2000;
+    // Parts of the whole time. At first nothing visible happens, because it may still be an ordinary click.
+    private const float Quiet = 0.44f, Appear = 0.16f, Bar = 1 - Quiet - Appear;
     private const int VanishMs = 300;
 
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 15 };
     private bool _held;
+    private float _wholeMs = 5000;
     private long _since; // when it was pressed
     private long _last;  // when the timer ran before
 
@@ -36,8 +36,10 @@ internal sealed class HoldGesture : IDisposable
     /// <summary>What to draw over the player; null while there is nothing.</summary>
     public HoldWarning? Warning { get; private set; }
 
-    public void Begin()
+    /// <param name="seconds">How long to hold until the visualizer opens.</param>
+    public void Begin(int seconds)
     {
+        _wholeMs = seconds * 1000f;
         _held = true;
         _since = _last = Environment.TickCount64;
         _timer.Start();
@@ -46,17 +48,18 @@ internal sealed class HoldGesture : IDisposable
     /// <summary>The button was released. Returns true if the warning had begun to appear, so that this wasn't an ordinary click.</summary>
     public bool End()
     {
-        bool longPress = _held && Environment.TickCount64 - _since >= QuietMs && Warning is not null;
+        bool longPress = _held && Environment.TickCount64 - _since >= Quiet * _wholeMs && Warning is not null;
         _held = false; // the timer goes on until the warning has gone
         return longPress;
     }
 
     private void OnTick()
     {
-        long now = Environment.TickCount64, held = now - _since;
+        long now = Environment.TickCount64;
+        float held = (now - _since) / _wholeMs;
         float passed = now - _last;
         _last = now;
-        bool warns = _held && held >= QuietMs;
+        bool warns = _held && held >= Quiet;
         if (!warns)
         {
             if (Warning is HoldWarning old)
@@ -70,7 +73,7 @@ internal sealed class HoldGesture : IDisposable
         }
 
         bool first = Warning is null;
-        Warning = new HoldWarning(Math.Min(1f, (held - QuietMs) / (float)AppearMs), Math.Clamp((held - QuietMs - AppearMs) / (float)BarMs, 0f, 1f));
+        Warning = new HoldWarning(Math.Min(1f, (held - Quiet) / Appear), held >= 1 ? 1f : Math.Clamp((held - Quiet - Appear) / Bar, 0f, 1f));
         if (first) WarningShown?.Invoke();
         Changed?.Invoke();
         if (Warning.Value.Progress < 1f) return;
@@ -93,7 +96,7 @@ internal sealed class HoldGesture : IDisposable
 
         float band = Math.Min(12 * scale, area.Height * 0.25f);
         // The stripes already move while they slide in, at the speed they go on with.
-        float shift = (progress + (warning.Shown - 1) * AppearMs / BarMs) * 60 * scale, outside = band * (1 - slide);
+        float shift = (progress + (warning.Shown - 1) * Appear / Bar) * 60 * scale, outside = band * (1 - slide);
         DrawBand(g, new RectangleF(area.X, area.Y - outside, area.Width, band), scale, shift);
         DrawBand(g, new RectangleF(area.X, area.Bottom - band + outside, area.Width, band), scale, -shift);
         if (lights <= 0)

@@ -388,17 +388,21 @@ internal sealed class SettingCard : Panel
     }
 }
 
-/// <summary>A percentage in steps of five, with the number beside it. Works with the mouse and the arrow keys.</summary>
-internal sealed class StrengthSlider : Control
+/// <summary>A number to choose, which it says at the right. Works with the mouse and the arrow keys.</summary>
+internal sealed class NumberSlider : Control
 {
-    private const int Minimum = 10, Maximum = 100, Step = 5;
-
     private readonly UiColors _colors;
-    private int _value = Maximum;
+    private readonly int _minimum, _maximum, _step;
+    private readonly Func<int, string> _describe;
+    private int _value;
 
-    public StrengthSlider(UiColors colors)
+    /// <param name="describe">The number with its unit.</param>
+    public NumberSlider(UiColors colors, int minimum, int maximum, int step, Func<int, string> describe)
     {
         _colors = colors;
+        (_minimum, _maximum, _step, _describe) = (minimum, maximum, step, describe);
+        _value = maximum;
+        AccessibleDescription = describe(maximum);
         Cursor = Cursors.Hand;
         AccessibleRole = AccessibleRole.Slider;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint
@@ -414,10 +418,10 @@ internal sealed class StrengthSlider : Control
         get => _value;
         set
         {
-            value = Math.Clamp(value, Minimum, Maximum);
+            value = Math.Clamp(value, _minimum, _maximum);
             if (value == _value) return;
             _value = value;
-            AccessibleDescription = $"{value}%";
+            AccessibleDescription = _describe(value);
             Invalidate();
             ValueChanged?.Invoke();
         }
@@ -435,8 +439,8 @@ internal sealed class StrengthSlider : Control
     private void MoveTo(int x)
     {
         var track = Track;
-        float value = Minimum + (x - track.Left) / track.Width * (Maximum - Minimum);
-        Value = (int)MathF.Round(value / Step) * Step;
+        float value = _minimum + (x - track.Left) / track.Width * (_maximum - _minimum);
+        Value = (int)MathF.Round(value / _step) * _step;
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
@@ -461,10 +465,10 @@ internal sealed class StrengthSlider : Control
         base.OnKeyDown(e);
         switch (e.KeyCode)
         {
-            case Keys.Left or Keys.Down: Value -= Step; break;
-            case Keys.Right or Keys.Up: Value += Step; break;
-            case Keys.Home: Value = Minimum; break;
-            case Keys.End: Value = Maximum; break;
+            case Keys.Left or Keys.Down: Value -= _step; break;
+            case Keys.Right or Keys.Up: Value += _step; break;
+            case Keys.Home: Value = _minimum; break;
+            case Keys.End: Value = _maximum; break;
         }
     }
 
@@ -488,7 +492,7 @@ internal sealed class StrengthSlider : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         var track = Track;
-        float x = track.Left + track.Width * (_value - Minimum) / (Maximum - Minimum);
+        float x = track.Left + track.Width * (_value - _minimum) / (_maximum - _minimum);
         SettingsPainting.Box(g, track, 2 * s, _colors.Border, null, s);
         if (x > track.Left) SettingsPainting.Box(g, RectangleF.FromLTRB(track.Left, track.Top, x, track.Bottom), 2 * s, _colors.Accent, null, s);
         float knob = 8 * s;
@@ -497,7 +501,7 @@ internal sealed class StrengthSlider : Control
         circle.Inflate(-3 * s, -3 * s);
         using (var dot = new SolidBrush(_colors.Accent)) g.FillEllipse(dot, circle);
         var text = Rectangle.Round(RectangleF.FromLTRB(track.Right + 10 * s, 0, Width - 4 * s, Height));
-        TextRenderer.DrawText(g, $"{_value}%", Font, text, _colors.Text,
+        TextRenderer.DrawText(g, _describe(_value), Font, text, _colors.Text,
             TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPadding);
         SettingsPainting.Focus(g, this, _colors, new RectangleF(2 * s, 4 * s, Width - 4 * s, Height - 8 * s), 5 * s);
     }

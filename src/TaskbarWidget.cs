@@ -583,7 +583,7 @@ internal sealed class TaskbarWidget : NativeWindow, IDisposable
                 else if (_view.Pressed == WidgetPart.Visualizer)
                 {
                     SetCapture(Handle); // a small slip of the mouse doesn't end a long press
-                    _hold.Begin();
+                    _hold.Begin(_settings.HoldSeconds);
                 }
                 Render();
                 return;

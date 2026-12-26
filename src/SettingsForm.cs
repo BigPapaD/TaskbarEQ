@@ -347,26 +347,35 @@ internal sealed class SettingsForm : Form
 
     private void BuildFullscreen(Panel page)
     {
-        AddChoice(Card(page, "Display", "Open it from the right-click menu, or hold the visualizer for 5 seconds", RowHeight + 44), "Display",
+        AddChoice(Card(page, "Display", "Open it from the right-click menu, or click and hold the visualizer", RowHeight + 44), "Display",
             FullscreenDisplayChoices, below: true);
         Toggle(page, "Change presets automatically", "Every 20 to 35 seconds. The arrow keys always work.", () => _settings.FullscreenChanges,
             v => _settings.FullscreenChanges = v);
 
-        var presets = Card(page, "Your own MilkDrop presets", $"{PresetLibrary.BuiltIn.Count} are built in. Put more, and their textures, in this folder.", RowHeight + 44);
+        var presets = Card(page, "Your own MilkDrop presets", $"{PresetLibrary.BuiltIn.Count} are built in. Put more, and their textures, in this folder or folders inside it.", RowHeight + 44);
         int half = (presets.Width - S(22 + 8)) / 2;
         AddButton(presets, "Open the presets folder", new Rectangle(S(11), S(RowHeight - 2), half, S(36)), OpenPresetsFolder);
         AddButton(presets, "Find presets on GitHub", new Rectangle(presets.Width - S(11) - half, S(RowHeight - 2), half, S(36)),
             () => Open(PresetsPage));
 
-        var strength = Card(page, "Strength", "Speed, and the size of the sound waves", RowHeight);
-        var slider = new StrengthSlider(_colors)
+        AddSlider(page, "Strength", "Speed, and the size of the sound waves", 10, 100, 5, v => $"{v}%",
+            () => _settings.FullscreenStrength, v => _settings.FullscreenStrength = v);
+        AddSlider(page, "Click and hold time", "How long to hold the visualizer to open it", AppSettings.ShortestHold, AppSettings.LongestHold, 1,
+            v => $"{v} s", () => _settings.HoldSeconds, v => _settings.FullscreenHoldSeconds = v);
+    }
+
+    private void AddSlider(Panel page, string name, string note, int minimum, int maximum, int step, Func<int, string> describe,
+        Func<int> get, Action<int> set)
+    {
+        var card = Card(page, name, note, RowHeight);
+        var slider = new NumberSlider(_colors, minimum, maximum, step, describe)
         {
-            AccessibleName = "Strength",
-            Bounds = new Rectangle(strength.Width - S(12 + 220), S((RowHeight - 36) / 2), S(220), S(36)),
+            AccessibleName = name,
+            Bounds = new Rectangle(card.Width - S(12 + 220), S((RowHeight - 36) / 2), S(220), S(36)),
         };
-        slider.ValueChanged += () => Change(() => _settings.FullscreenStrength = slider.Value);
-        strength.Controls.Add(slider);
-        _refreshers.Add(() => slider.Value = _settings.FullscreenStrength);
+        slider.ValueChanged += () => Change(() => set(slider.Value));
+        card.Controls.Add(slider);
+        _refreshers.Add(() => slider.Value = get());
     }
 
     private static void OpenPresetsFolder()
