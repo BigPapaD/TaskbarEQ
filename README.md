@@ -207,7 +207,7 @@ visualizer's picture.
 * `src/PlayerView.cs` – where everything in the player goes and how it is drawn; also used by the preview in
   `src/SettingsForm.cs` (`src/PlayerPreview.cs`). `src/SettingsControls.cs` has that window's switches and lists.
 * `src/ColorThemes.cs` – the color themes, and picking colours out of the album art.
-* `src/MediaController.cs` – Windows global media sessions (SMTC) for track info, album art and play/pause/next/seek.
+* `src/MediaController.cs` – Windows global media sessions (SMTC) for track info, album art and play/pause/next/seek. `src/MediaSession.cs` – one of those sessions, read only when it is safe to.
 * `src/SessionChoice.cs` – which media app the player shows, also when one app plays twice.
 * `src/VisualizerPainter.cs` – draws the visualizer modes.
 * `src/TitleScroller.cs` – moves titles that don't fit. `src/CoverGlow.cs` – the glow around the album art.

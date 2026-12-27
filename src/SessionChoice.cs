@@ -38,7 +38,7 @@ internal sealed class SessionChoice<T>(Func<T, string> appId, Func<T, bool> isPl
     }
 
     /// <summary>The app's session that plays, else the one on display, else its first. If several play, the one on display stays.</summary>
-    private T? OfApp(IReadOnlyList<T> sessions, T? shown, string app)
+    public T? OfApp(IReadOnlyList<T> sessions, T? shown, string app)
     {
         var own = sessions.Where(s => SameApp(appId(s), app)).ToList();
         var known = own.FirstOrDefault(s => s.Equals(shown));
