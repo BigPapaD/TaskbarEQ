@@ -21,6 +21,9 @@ internal static class Program
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write($"Crashed: {e.ExceptionObject}");
         TaskScheduler.UnobservedTaskException += (_, e) => Log.Write($"Unhandled in the background: {e.Exception}");
 
+        // Tells which version was running when a crash is looked into.
+        Log.Write($"TaskbarEQ {typeof(Program).Assembly.GetName().Version?.ToString(3)} started");
+
         ApplicationConfiguration.Initialize();
         // There is no window to show an error dialog in; log instead of popping up WinForms' crash dialog.
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);

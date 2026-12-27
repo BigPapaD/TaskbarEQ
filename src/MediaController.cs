@@ -32,14 +32,17 @@ internal sealed class MediaController : IPlayback, IDisposable
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan StaleCoverPeriod = TimeSpan.FromSeconds(2); // ends before the second re-check
 
-    private static readonly SessionChoice<GlobalSystemMediaTransportControlsSession> Choice = new(s => s.SourceAppUserModelId, IsSessionPlaying);
+    private static readonly SessionChoice<MediaSession> Choice = new(s => s.AppId, s => s.Playback.IsPlaying);
 
     private readonly Control _owner;
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
-    private GlobalSystemMediaTransportControlsSession? _session;
+    private List<MediaSession> _sessions = [];
+    private volatile MediaSession? _session; // the one on display
     private string? _sessionId;
-    private readonly List<GlobalSystemMediaTransportControlsSession> _watched = [];
+    private MediaSession? _current; // the one Windows considers current, if it is known which object that is
+    private string? _currentApp;
     private volatile bool _sessionsDirty = true;
+    private volatile bool _currentDirty = true;
     private bool _refreshing;
     private bool _refreshAgain;
     private bool _disposed;
@@ -107,19 +110,11 @@ internal sealed class MediaController : IPlayback, IDisposable
 
     public IReadOnlyList<MediaSource> GetSources()
     {
-        if (_manager is null) return [];
-        try
-        {
-            return _manager.GetSessions()
-                .Select(s => s.SourceAppUserModelId)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Select(id => new MediaSource(id, FriendlyName(id)))
-                .ToList();
-        }
-        catch (Exception)
-        {
-            return [];
-        }
+        return _sessions
+            .Select(s => s.AppId)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(id => new MediaSource(id, FriendlyName(id)))
+            .ToList();
     }
 
     public Task PlayPauseAsync() => RunAsync(s => s.TryTogglePlayPauseAsync().AsTask(), NativeMethods.VK_MEDIA_PLAY_PAUSE);
@@ -138,7 +133,7 @@ internal sealed class MediaController : IPlayback, IDisposable
             // they treat as "no position". Ask for 1 ms instead: indistinguishable, but they honour it.
             var target = toStart ? TimeSpan.FromMilliseconds(1) : position;
             var requestedAt = DateTimeOffset.Now;
-            bool ok = await session.TryChangePlaybackPositionAsync((_startTime + target).Ticks);
+            bool ok = await session.Session.TryChangePlaybackPositionAsync((_startTime + target).Ticks);
             if (ok)
             {
                 _position = position;
@@ -151,18 +146,18 @@ internal sealed class MediaController : IPlayback, IDisposable
                 // player when it is more than a few seconds in.
                 await Task.Delay(500);
                 if (!ReferenceEquals(session, _session)) return;
-                var timeline = session.GetTimelineProperties();
-                var now = timeline.Position - timeline.StartTime;
-                if (session.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+                var timeline = session.Timeline;
+                var now = timeline.Position - timeline.Start;
+                if (session.Playback.IsPlaying)
                 {
-                    now += DateTimeOffset.Now - timeline.LastUpdatedTime;
+                    now += DateTimeOffset.Now - timeline.UpdatedAt;
                 }
                 // Only trust a timeline the player reported after our request; otherwise "previous" could
                 // jump to the previous song when the seek actually worked.
-                bool fresh = timeline.LastUpdatedTime >= requestedAt;
+                bool fresh = timeline.UpdatedAt >= requestedAt;
                 if (fresh && now > TimeSpan.FromSeconds(3))
                 {
-                    await session.TrySkipPreviousAsync();
+                    await session.Session.TrySkipPreviousAsync();
                 }
             }
         }
@@ -213,7 +208,7 @@ internal sealed class MediaController : IPlayback, IDisposable
         }
         try
         {
-            await action(session);
+            await action(session.Session);
         }
         catch (Exception)
         {
@@ -225,17 +220,14 @@ internal sealed class MediaController : IPlayback, IDisposable
     {
         if (_manager is null) return;
 
-        // Before looking, so that a change during it isn't missed.
-        bool renew = _sessionsDirty;
-        _sessionsDirty = false;
-        GlobalSystemMediaTransportControlsSession? picked = null;
-        string? pickedId = null;
+        MediaSession? picked = null;
         bool change = true;
         try
         {
-            picked = PickSession(_manager, renew);
-            pickedId = picked?.SourceAppUserModelId;
-            change = renew || Choice.ShouldSwitch(picked, _session, _sessionId);
+            bool renewed = UpdateSessions(_manager);
+            var current = _current ?? (_currentApp is null ? null : Choice.OfApp(_sessions, _session, _currentApp));
+            picked = Choice.Pick(_sessions, current, _session, _sessionId, PreferredAppId);
+            change = renewed || Choice.ShouldSwitch(picked, _session, _sessionId);
         }
         catch (Exception)
         {
@@ -245,10 +237,8 @@ internal sealed class MediaController : IPlayback, IDisposable
 
         if (change)
         {
-            Unhook();
             _session = picked;
-            _sessionId = pickedId;
-            Hook();
+            _sessionId = picked?.AppId;
         }
 
         var session = _session;
@@ -260,24 +250,22 @@ internal sealed class MediaController : IPlayback, IDisposable
 
         try
         {
-            var info = session.GetPlaybackInfo();
-            var status = info.PlaybackStatus;
-            IsPlaying = status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-            _playbackRate = info.PlaybackRate is double rate && rate > 0 ? rate : 1;
-            var controls = info.Controls;
-            CanPrevious = controls.IsPreviousEnabled;
-            CanNext = controls.IsNextEnabled;
+            var playback = session.Playback;
+            IsPlaying = playback.IsPlaying;
+            _playbackRate = playback.Rate;
+            CanPrevious = playback.CanPrevious;
+            CanNext = playback.CanNext;
 
-            var timeline = session.GetTimelineProperties();
-            _startTime = timeline.StartTime;
-            var duration = timeline.EndTime - timeline.StartTime;
+            var timeline = session.Timeline;
+            _startTime = timeline.Start;
+            var duration = timeline.End - timeline.Start;
             Duration = duration > TimeSpan.Zero ? duration : TimeSpan.Zero;
-            _position = timeline.Position - timeline.StartTime;
-            _positionUpdatedAt = timeline.LastUpdatedTime;
-            CanSeek = controls.IsPlaybackPositionEnabled && Duration > TimeSpan.Zero;
+            _position = timeline.Position - timeline.Start;
+            _positionUpdatedAt = timeline.UpdatedAt;
+            CanSeek = playback.CanSeek && Duration > TimeSpan.Zero;
 
             // Some players occasionally never answer; without a time limit that would freeze the display for good.
-            var props = await session.TryGetMediaPropertiesAsync().AsTask().WaitAsync(CallTimeout);
+            var props = await session.Session.TryGetMediaPropertiesAsync().AsTask().WaitAsync(CallTimeout);
             if (props is null) return;
 
             Title = props.Title;
@@ -318,59 +306,56 @@ internal sealed class MediaController : IPlayback, IDisposable
         }
     }
 
-    private GlobalSystemMediaTransportControlsSession? PickSession(GlobalSystemMediaTransportControlsSessionManager manager, bool renew)
-    {
-        var sessions = manager.GetSessions();
-        if (renew) Watch(sessions);
-        return Choice.Pick(sessions, manager.GetCurrentSession(), _session, _sessionId, PreferredAppId);
-    }
-
     /// <summary>
-    /// Notices when any of the sessions starts or stops. Windows need not tell when the second copy of an app starts,
-    /// as the current app stays the same then.
+    /// Asks Windows for the sessions and the current one, but only after it told that those changed: see <see cref="MediaSession"/>.
+    /// All of them are listened to, as Windows need not tell when the second copy of an app starts: the current app stays the
+    /// same then.
     /// </summary>
-    private void Watch(IReadOnlyList<GlobalSystemMediaTransportControlsSession> sessions)
+    /// <returns>True when the sessions were looked at anew.</returns>
+    private bool UpdateSessions(GlobalSystemMediaTransportControlsSessionManager manager)
     {
-        Unwatch();
-        foreach (var session in sessions)
+        // Before looking, so that a change during it isn't missed.
+        bool renew = _sessionsDirty;
+        _sessionsDirty = false;
+        bool renewCurrent = renew || _currentDirty;
+        _currentDirty = false;
+
+        if (renew)
         {
-            try
+            var found = manager.GetSessions();
+            var old = _sessions;
+            _sessions = [];
+            foreach (var session in found)
             {
-                session.PlaybackInfoChanged += OnPlaybackInfoChanged;
-                _watched.Add(session);
+                // Keeping what is known about a session saves reading it again.
+                var known = old.FirstOrDefault(s => s.Session.Equals(session));
+                if (known is not null) old.Remove(known);
+                if ((known ?? Watch(session)) is MediaSession watched) _sessions.Add(watched);
             }
-            catch (Exception)
-            {
-                // It just closed.
-            }
+            foreach (var gone in old) gone.Dispose();
         }
+        if (renewCurrent)
+        {
+            var current = manager.GetCurrentSession();
+            _current = current is null ? null : _sessions.FirstOrDefault(s => s.Session.Equals(current));
+            _currentApp = current?.SourceAppUserModelId;
+        }
+        return renew;
     }
 
-    private void Unwatch()
-    {
-        foreach (var session in _watched)
-        {
-            try
-            {
-                session.PlaybackInfoChanged -= OnPlaybackInfoChanged;
-            }
-            catch (Exception)
-            {
-                // Already gone.
-            }
-        }
-        _watched.Clear();
-    }
-
-    private static bool IsSessionPlaying(GlobalSystemMediaTransportControlsSession s)
+    private MediaSession? Watch(GlobalSystemMediaTransportControlsSession session)
     {
         try
         {
-            return s.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            var watched = new MediaSession(session);
+            watched.PlaybackChanged += OnPlaybackChanged;
+            watched.TimelineChanged += OnTimelineChanged;
+            watched.TrackChanged += OnTrackChanged;
+            return watched;
         }
         catch (Exception)
         {
-            return false;
+            return null; // it just closed
         }
     }
 
@@ -451,28 +436,11 @@ internal sealed class MediaController : IPlayback, IDisposable
         _coverDirty = false;
     }
 
-    private void Hook()
+    private void OnCurrentSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs args)
     {
-        if (_session is null) return;
-        _session.MediaPropertiesChanged += OnMediaPropertiesChanged;
-        _session.TimelinePropertiesChanged += OnTimelinePropertiesChanged;
+        _currentDirty = true;
+        Post();
     }
-
-    private void Unhook()
-    {
-        if (_session is null) return;
-        try
-        {
-            _session.MediaPropertiesChanged -= OnMediaPropertiesChanged;
-            _session.TimelinePropertiesChanged -= OnTimelinePropertiesChanged;
-        }
-        catch (Exception)
-        {
-            // Session already gone.
-        }
-    }
-
-    private void OnCurrentSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs args) => Post();
 
     private void OnSessionsChanged(GlobalSystemMediaTransportControlsSessionManager sender, SessionsChangedEventArgs args)
     {
@@ -480,15 +448,20 @@ internal sealed class MediaController : IPlayback, IDisposable
         Post();
     }
 
-    private void OnMediaPropertiesChanged(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args)
+    private void OnPlaybackChanged(MediaSession session) => Post();
+
+    private void OnTimelineChanged(MediaSession session)
     {
+        if (ReferenceEquals(session, _session)) Post();
+    }
+
+    private void OnTrackChanged(MediaSession session)
+    {
+        if (!ReferenceEquals(session, _session)) return;
         // The artwork can change without the title changing (late artwork update): always re-read it.
         _coverDirty = true;
         Post();
     }
-
-    private void OnPlaybackInfoChanged(GlobalSystemMediaTransportControlsSession sender, PlaybackInfoChangedEventArgs args) => Post();
-    private void OnTimelinePropertiesChanged(GlobalSystemMediaTransportControlsSession sender, TimelinePropertiesChangedEventArgs args) => Post();
 
     // WinRT raises events on thread-pool threads.
     private void Post()
@@ -538,9 +511,9 @@ internal sealed class MediaController : IPlayback, IDisposable
     public void Dispose()
     {
         _disposed = true;
-        Unhook();
-        Unwatch();
-        _session = null;
+        foreach (var session in _sessions) session.Dispose();
+        _sessions = [];
+        _session = _current = null;
         if (_manager is not null)
         {
             _manager.CurrentSessionChanged -= OnCurrentSessionChanged;
